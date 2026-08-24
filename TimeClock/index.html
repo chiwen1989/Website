@@ -116,24 +116,28 @@
     </div>
   </div>
 
-<div id="loginView" class="fixed left-[50%] top-[50%] -translate-x-[50%] -translate-y-[50%] z-[200] hidden flex-col items-center justify-center bg-slate-950 p-4">
-      <div class="w-full max-w-sm rounded-lg border border-slate-800 bg-slate-950/95 shadow-xl">
-        <div class="p-6">
-          <h2 class="text-xl font-semibold text-slate-100">🔑 登入同步</h2>
+<div id="loginView" class="fixed inset-0 z-[200] hidden flex-col items-center justify-center p-4">
+      <div class="login-card w-full max-w-sm border border-slate-700/50">
+        <div class="p-6 text-center">
+          <svg class="mx-auto h-10 w-10 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="9" rx="0"/>
+            <path d="M8 11V7a4 4 0 1 1 8 0v4"/>
+          </svg>
+          <h2 class="mt-3 text-xl font-semibold tracking-wide text-slate-100">登入同步</h2>
           <p class="mt-1 text-sm text-slate-400">登入後可在多個裝置間同步記錄</p>
         </div>
         <form id="loginForm" autocomplete="on" class="space-y-4 px-6 pb-6">
           <div>
-            <label class="input-label block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Email</label>
-            <input id="loginEmail" type="email" name="email" placeholder="your@email.com" class="login-input w-full rounded-md border border-slate-700/60 bg-slate-950/80 px-4 py-3 text-base text-slate-100 placeholder:text-slate-500 focus:border-sky-500/60 focus:outline-none focus:ring-2 focus:ring-sky-500/20 transition-all" required>
+            <label for="loginEmail" class="input-label block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Email</label>
+            <input id="loginEmail" type="email" name="email" placeholder="your@email.com" class="login-input w-full px-4 py-3 text-base text-slate-100 placeholder:text-slate-500" required>
           </div>
           <div>
-            <label class="input-label block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">密碼</label>
-            <input id="loginPass" type="password" name="password" placeholder="••••••••" class="login-input w-full rounded-md border border-slate-700/60 bg-slate-950/80 px-4 py-3 text-base text-slate-100 placeholder:text-slate-500 focus:border-sky-500/60 focus:outline-none focus:ring-2 focus:ring-sky-500/20 transition-all" required autocomplete="current-password">
+            <label for="loginPass" class="input-label block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">密碼</label>
+            <input id="loginPass" type="password" name="password" placeholder="••••••••" class="login-input w-full px-4 py-3 text-base text-slate-100 placeholder:text-slate-500" required autocomplete="current-password">
           </div>
-          <div class="flex flex-col sm:flex-row sm:space-x-2">
-            <button type="button" class="btn-secondary w-full sm:w-1/2 rounded-md border border-slate-700 bg-slate-800/80 px-4 py-3 text-[11px] font-semibold text-slate-300 transition hover:border-slate-500 hover:bg-slate-700" onclick="document.getElementById('loginView').classList.add('hidden'); document.getElementById('loginForm').reset();">取消</button>
-            <button type="submit" class="login-btn-primary w-full sm:w-1/2 rounded-md border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/20">登入</button>
+          <div class="login-actions grid grid-cols-2 gap-2">
+            <button type="button" class="login-btn-ghost w-full px-4 py-3 text-[13px]" onclick="document.getElementById('loginView').classList.add('hidden'); document.getElementById('loginForm').reset();">取消</button>
+            <button type="submit" class="login-btn-primary w-full px-4 py-3 text-[13px]">登入</button>
           </div>
         </form>
       </div>
