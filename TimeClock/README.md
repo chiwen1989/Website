@@ -1,4 +1,4 @@
-# TimeClock 打卡記錄工具 v1.3.2
+# TimeClock 打卡記錄工具 v1.4.0
 
 ## 概述
 
@@ -7,62 +7,32 @@ TimeClock 是一個輕量級時間記錄工具，用於記錄通勤、工作、�
 ## 設計理念
 
 - **本地優先**：所有資料先寫入 localStorage，離線仍可正常使用
-- **單一檔案**：整個應用僅兩個檔案（HTML + JS），部署零配置
+- **單一檔案**：整個應用僅兩個檔案（HTML + JS），部署零配置（另含 output.css、sw.js）
+- **離線開啟**：線上開過一次後，沒有網路也能開啟頁面打卡（`sw.js`）。升級 Firebase 版本時，`index.html` 和 `sw.js` 的版本號要一起改
 - **最小依賴**：僅使用 Firebase compat SDK，無框架無構建流程
 - **計時持久化**：頁面關閉後重新打開，進行中的計時器自動恢復
-- **小檔案哲學**：app.js 約 820 行，index.html 153 行，避免過度工程
-- **登入 UI**：玻璃態（glassmorphism）卡片、直角輸入框與按鈕、小巧 SVG 掛鎖圖標
+- **小檔案哲學**：避免過度工程
 
 ## 功能清單
 
 | 功能 | 說明 |
 |------|------|
-| 四種記錄類型 | 通勤（藍）、工作（綠）、購物（紫）、事件（橘） |
-| 計時功能 | 開始/停止計時，即時顯示時長，結果自動記錄至備註 |
-| 離線支援 | 無需登入即可使用，資料自動保存於本機 |
-| Firebase 同步 | 登入後多裝置同步，id-based merge 優先本地數據 |
-| 大批量保存 | >100 筆自動分批（每批 100 筆），避免超時 |
-| 刪除優化 | 僅刪除單筆記錄，不觸發全量寫入 |
-| Google 日曆匯出 | 各日期獨立匯出為 ICS 格式，支持單日記錄加入日曆 |
-| TXT 匯出 | 各日期獨立匯出為純文字檔（按日期分組） |
-| 計時器持久化 | 跨頁面關閉恢復，秒級更新 |
+| 一鍵打卡 | 底部固定列：出門、返家、工作、購物、事件，點一下即記錄（桌機可按 1–5） |
+| 復原 | 新增、刪除、清除全部之後，提示列可復原 |
+| 計時 | 進行中的計時顯示在頂端；停止後累計時長顯示在該筆記錄 |
+| 備忘錄 | 底部列按鈕，輸入後按 Enter 即記下，登入後一起同步 |
+| 時數統計 | 今日與本週（週一起）的工作計時、外出時間（出門到返家） |
+| 匯出 | 「更多」→「匯出 CSV」，可選本週、本月、上月、全部，附時數合計 |
+| 修改記錄 | 點圖示一下即可更換類型（打錯卡時）；點時間可改時間（忘記打卡時） |
+| 篩選與今日統計 | 依類型篩選，按鈕上顯示今天筆數 |
+| 深淺色／語言 | 「更多」選單切換；預設深色、繁體中文 |
+| 同步 | 登入後逐筆寫入 Firebase；離線或未登入時的變更會在連上後補傳 |
 
 ## 使用方式
 
-### 新增記錄
-
-1. 點擊對應按鈕：通勤 / 工作 / 購物 / 事件
-2. **通勤**：直接選擇「出門」或「返家」，無需輸入備註
-3. **工作/購物/事件**：輸入備註後，詢問是否立即開始計時
-
-### 計時功能
-
-1. 在記錄項目中點擊「計時」按鈕
-2. 計時開始，時間每秒更新
-3. 點擊「停止計時」按鈕
-4. 結果自動追加至備註（格式：`備註 | 計時 01:23:45`）
-
-### 匯出功能
-
-每個日期群組右側提供 **TXT** 與 **iCal** 按鈕，可獨立匯出該日期的記錄：
-- **TXT**：匯出該日期所有記錄為純文字檔
-- **iCal**：匯出該日期記錄為 Google 日曆事件（ICS 格式）
-
-> 以前版本從「⋯ 更多」選單操作，現已下放至各日期群組。
-
-### 登入同步
-
-1. 點擊「登入同步」或底部登入橫幅的「立即登入」
-2. 輸入 Email 和密碼（僅授權帳號可存取）
-3. 登入後資料自動同步至 Firebase
-
-### 匯出 ICS 格式規範
-
-- SUMMARY 和 DESCRIPTION 為純文字，不使用 encodeURIComponent
-- 使用 CRLF 換行
-- 匯出為全天事件（DTSTART/DTEND 僅日期無時間）
-- 所有今日記錄合併為單一 VEVENT
-- 備註與計時寫入 DESCRIPTION
+1. 點底部按鈕記錄。工作／購物／事件可從提示列直接「寫備註」或「計時」
+2. 備註直接在記錄上輸入，自動儲存
+3. 右上角狀態按鈕可登入同步（僅授權帳號）
 
 ## 同步狀態
 
@@ -74,22 +44,11 @@ TimeClock 是一個輕量級時間記錄工具，用於記錄通勤、工作、�
 
 ## 技術細節
 
-### 核心變數
+### 資料與同步
 
-```javascript
-let times = [];           // 所有記錄
-let timers = {};          // 進行中的計時器 {id: {startTime, intervalId}}
-let syncState = 'OFFLINE'; // 同步狀態
-let isFirstSync = true;   // 首次同步標記（保護本地數據）
-let lastSyncData = null;  // 上次同步數據（檢測刪除）
-```
-
-### 主要流程
-
-1. **初始化**：加載本地緩存 → 綁定按鈕事件 → 渲染記錄
-2. **Firebase 監聽**：登入後訂閱數據變更，合併策略優先本地
-3. **保存策略**：本地優先寫入 → 有登入時隊列寫 Firebase
-4. **計時恢復**：頁面載入時重啟 `setInterval`，計算實際經過時間
+- 記錄存於 localStorage `daKaLocalTimes`，雲端路徑 `users/{uid}/times/{id}`
+- 尚未上傳的變更記在 localStorage `daKaPending`，同步時本機的待上傳變更優先
+- `startTime` 有值代表正在計時，`dur` 是累計毫秒
 
 ### 相容性
 
@@ -98,6 +57,16 @@ let lastSyncData = null;  // 上次同步數據（檢測刪除）
 - 移動端支援（響應式設計）
 
 ## 版本歷史
+
+### v1.5.0
+- 新增離線支援：沒有網路也能開啟頁面打卡
+- 移除 TXT / iCal 匯出
+- 類型、計時、語言、深淺色改用圖示；卡片式版面
+
+### v1.4.0 (2026-12-27)
+- 介面重新設計：一鍵打卡、提示列取代彈窗、復原、修改時間、類型篩選
+- 同步改為逐筆寫入，避免覆蓋其他裝置的資料
+- 樣式改為純 CSS（`src/input.css` 與 `output.css` 內容相同）
 
 ### v1.3.2 (2026-08-23)
 - **登入視窗美化**：改為全螢幕遮罩 + 玻璃態卡片（blur 16px、直角、細邊框），🔑 emoji 換成 SVG 掛鎖圖標（h-10 w-10）。
@@ -164,6 +133,7 @@ copy "C:\Users\chiwe\Downloads\TimeClock\app.js" "C:\Users\chiwe\Documents\GitHu
 copy "C:\Users\chiwe\Downloads\TimeClock\index.html" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\index.html"
 copy "C:\Users\chiwe\Downloads\TimeClock\output.css" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\output.css"
 copy "C:\Users\chiwe\Downloads\TimeClock\README.md" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\README.md"
+copy "C:\Users\chiwe\Downloads\TimeClock\sw.js" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\sw.js"
 ```
 
 ### 編譯 CSS

@@ -1,147 +1,107 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#171716">
+<script>if (localStorage.getItem('daKaTheme') === 'light') document.documentElement.dataset.theme = 'light';</script>
 <title>Da Ka - 打卡</title>
 <link rel="stylesheet" href="output.css">
 <!-- Firebase SDK (CDN) -->
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
-
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-100">
-<div id="ptr-indicator"></div>
-
-<div id="scroller" class="min-h-screen">
-  <!-- 主應用程式 -->
-  <div id="appContainer" style="display:block;">
-    <div class="app mx-auto max-w-7xl px-3 py-3 sm:px-4 lg:px-6">
-      <header class="topbar rounded-xl border border-slate-800/80 bg-slate-900/95 shadow-2xl shadow-black/30">
-        <div class="brand">
-          <h1>Da Ka - 打卡</h1>
-          <p>單筆通勤、工作、購物、備註、匯出、同步</p>
-        </div>
-
-        <div class="status-row flex flex-wrap items-center justify-center gap-2">
-          <div class="pill pill--ok rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-300"><strong id="syncBadge" class="text-emerald-300">OFFLINE</strong></div>
-          <div class="pill rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-semibold text-slate-300"><strong id="recordCountLabel" class="text-sky-400">0</strong> 筆記錄</div>
-          <!-- 勾選資訊已移除 -->
-        </div>
- 
-        <div class="actions flex flex-wrap items-center justify-end gap-2 sm:gap-3">
-          <button class="btn btn-primary rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/20" id="refreshBtn">重新整理</button>
-          <button class="btn btn-commute rounded-lg border border-sky-500/40 bg-slate-950/70 px-3 py-2 text-[11px] font-semibold text-sky-400 transition hover:border-sky-400 hover:bg-slate-900" id="commuteBtn">通勤</button>
-          <button class="btn btn-work rounded-lg border border-emerald-500/40 bg-slate-950/70 px-3 py-2 text-[11px] font-semibold text-emerald-400 transition hover:border-emerald-400 hover:bg-slate-900" id="workBtn">工作</button>
-          <button class="btn btn-shopping rounded-lg border border-violet-500/40 bg-slate-950/70 px-3 py-2 text-[11px] font-semibold text-violet-400 transition hover:border-violet-400 hover:bg-slate-900" id="shoppingBtn">購物</button>
-          <button class="btn btn-event rounded-lg border border-orange-500/40 bg-slate-950/70 px-3 py-2 text-[11px] font-semibold text-orange-400 transition hover:border-orange-400 hover:bg-slate-900" id="eventBtn">事件</button>
-          <div class="dropdown relative">
-            <button class="btn btn-ghost rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-slate-500 hover:bg-slate-700" id="exportBtn">⋯ 更多 ▼</button>
-            <div id="exportMenu" aria-label="更多選單" class="absolute right-0 top-full z-[2000] mt-2 hidden min-w-[140px] overflow-hidden rounded-lg border border-slate-700 bg-slate-900/95 shadow-2xl shadow-black/40">
-              
-              <button type="button" id="clearBtn" class="block w-full border-b border-slate-800 px-3 py-2 text-left text-[11px] font-semibold text-rose-400 transition hover:bg-slate-800">清除全部</button>
-                            
-              <button type="button" id="btnLogin" class="block w-full border-b border-slate-800 px-3 py-2 text-left text-[11px] font-semibold text-amber-300 transition hover:bg-slate-800">登入同步</button>
-              <button type="button" id="btnLogout" class="block w-full px-3 py-2 text-left text-[11px] font-semibold text-amber-300 transition hover:bg-slate-800">登出</button>
-</div>
-  </div>
-      </header>
-
-      <main class="layout mt-4">
-        <section class="panel panel--primary rounded-xl border border-slate-800/80 bg-slate-900/90 shadow-lg shadow-black/20">
-          <div class="panel-header border-b border-slate-800/80 bg-slate-950/50 px-4 py-3">
-            <div>
-              <h3 class="text-sm font-semibold text-slate-100">記錄區</h3>
-              <small class="text-[11px] text-slate-400">依日期分組顯示，可直接編輯備註</small>
-            </div>
-            <!-- 勾選提示已移除 -->
-          </div>
-          <div class="panel-body p-4">
-            <div id="log"></div>
-          </div>
-          <div class="toolbar-note border-t border-slate-800/80 bg-slate-950/40 px-4 py-3 text-[11px] text-slate-400">
-            本機優先：資料先存 localStorage，登入且有網路時才同步 Firebase。
-          </div>
-        </section>
- 
-        <aside class="panel rounded-xl border border-slate-800/80 bg-slate-900/90 shadow-lg shadow-black/20">
-          <div class="panel-header border-b border-slate-800/80 bg-slate-950/50 px-4 py-3">
-            <div>
-              <h4 class="text-sm font-semibold text-slate-100">摘要面板</h4>
-              <small class="text-[11px] text-slate-400">快速查看當前狀態</small>
-            </div>
-          <!-- 摘要面板 -->
-          </div>
-          <div class="panel-body p-4">
-            <div class="stats-grid grid gap-2 sm:grid-cols-2">
-              <div class="stat-card rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                <span class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">總筆數</span>
-                <strong id="recordStat" class="block text-xl font-semibold text-sky-400">0</strong>
-                <small class="mt-1 block text-[10px] text-slate-500">全部記錄</small>
-              </div>
-
-              <div class="stat-card rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                <span class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">通勤數</span>
-                <strong id="commuteCountStat" class="block text-xl font-semibold text-sky-400">0</strong>
-                <small class="mt-1 block text-[10px] text-slate-500">通勤類型</small>
-              </div>
-              <div class="stat-card rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                <span class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">工作數</span>
-                <strong id="workCountStat" class="block text-xl font-semibold text-emerald-400">0</strong>
-                <small class="mt-1 block text-[10px] text-slate-500">工作類型</small>
-              </div>
-              <div class="stat-card rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                <span class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">購物數</span>
-                <strong id="shoppingCountStat" class="block text-xl font-semibold text-violet-400">0</strong>
-                <small class="mt-1 block text-[10px] text-slate-500">購物類型</small>
-              </div>
-              <div class="stat-card rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                <span class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">事件數</span>
-                <strong id="eventCountStat" class="block text-xl font-semibold text-orange-400">0</strong>
-                <small class="mt-1 block text-[10px] text-slate-500">事件類型</small>
-              </div>
-            </div>
-  
-            <ul class="info-list mt-4 space-y-2">
-              <li class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"><span class="text-slate-400">儲存方式</span><span class="font-semibold text-slate-100">localStorage（登入後 + Firebase）</span></li>
-              <li class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"><span class="text-slate-400">目前時間</span><span class="font-semibold text-slate-100" id="sideNowLabel">—</span></li>
-              <li class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"><span class="text-slate-400">同步狀態</span><span class="font-semibold text-slate-100" id="syncStateLabel">OFFLINE</span></li>
-              <li class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"><span class="text-slate-400">最近更新</span><span class="font-semibold text-slate-100" id="updatedAtLabel">—</span></li>
-              <li class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300"><span class="text-slate-400">使用者 ID</span><span class="font-semibold text-slate-100" id="userIdLabel">—</span></li>
-            </ul>
-          </div>
-        </aside>
-      </main>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div>
+      <h1 data-i18n="appTitle">Da Ka - 打卡</h1>
+      <p><span id="clock">—</span><button type="button" class="sync" id="syncBtn">本機</button></p>
     </div>
-  </div>
-
-<div id="loginView" class="fixed inset-0 z-[200] hidden flex-col items-center justify-center p-4">
-      <div class="login-card w-full max-w-sm border border-slate-700/50">
-        <div class="p-6 text-center">
-          <svg class="mx-auto h-10 w-10 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="5" y="11" width="14" height="9" rx="0"/>
-            <path d="M8 11V7a4 4 0 1 1 8 0v4"/>
-          </svg>
-          <h2 class="mt-3 text-xl font-semibold tracking-wide text-slate-100">登入同步</h2>
-          <p class="mt-1 text-sm text-slate-400">登入後可在多個裝置間同步記錄</p>
+    <div class="topbar-actions">
+      <button type="button" class="btn" id="langBtn"></button>
+      <button type="button" class="btn" id="themeBtn"></button>
+      <div class="dropdown">
+        <button type="button" class="btn" id="menuBtn" aria-label="更多" data-i18n-label="more" aria-expanded="false"><span data-icon="more"></span></button>
+        <div class="menu" id="menu" hidden>
+          <button type="button" id="exportBtn" data-i18n="exportCsv">匯出 CSV</button>
+          <button type="button" id="loginBtn" data-i18n="login">登入同步</button>
+          <button type="button" id="logoutBtn" data-i18n="logout" hidden>登出</button>
+          <button type="button" id="clearBtn" class="danger" data-i18n="clear">清除全部</button>
         </div>
-        <form id="loginForm" autocomplete="on" class="space-y-4 px-6 pb-6">
-          <div>
-            <label for="loginEmail" class="input-label block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Email</label>
-            <input id="loginEmail" type="email" name="email" placeholder="your@email.com" class="login-input w-full px-4 py-3 text-base text-slate-100 placeholder:text-slate-500" required>
-          </div>
-          <div>
-            <label for="loginPass" class="input-label block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">密碼</label>
-            <input id="loginPass" type="password" name="password" placeholder="••••••••" class="login-input w-full px-4 py-3 text-base text-slate-100 placeholder:text-slate-500" required autocomplete="current-password">
-          </div>
-          <div class="login-actions grid grid-cols-2 gap-2">
-            <button type="button" class="login-btn-ghost w-full px-4 py-3 text-[13px]" onclick="document.getElementById('loginView').classList.add('hidden'); document.getElementById('loginForm').reset();">取消</button>
-            <button type="submit" class="login-btn-primary w-full px-4 py-3 text-[13px]">登入</button>
-          </div>
-        </form>
       </div>
     </div>
+  </header>
+
+  <section id="running" class="running" aria-label="進行中的計時" data-i18n-label="running"></section>
+  <section id="stats" class="stats"></section>
+  <nav id="filters" class="filters" aria-label="依類型篩選" data-i18n-label="filter"></nav>
+  <main id="log"></main>
+</div>
+
+<section class="memo-panel" id="memoPanel" hidden>
+    <form id="memoForm">
+      <input type="text" id="memoInput" placeholder="記點什麼…" data-i18n-ph="memoHint" autocomplete="off" enterkeyhint="done">
+      <button type="submit" class="btn primary" data-i18n="add">新增</button>
+    </form>
+    <div id="memoList"></div>
+  </section>
+
+<!-- 打卡列：固定在底部，點一下就記錄 -->
+<div class="punchbar" id="punchbar">
+  <button type="button" class="punch commute" data-type="commute" data-note="leave"><span data-icon="leave"></span><span data-i18n="leave">出門</span></button>
+  <button type="button" class="punch commute home" data-type="commute" data-note="home"><span data-icon="home"></span><span data-i18n="home">返家</span></button>
+  <button type="button" class="punch work" data-type="work"><span data-icon="work"></span><span data-i18n="work">工作</span></button>
+  <button type="button" class="punch shopping" data-type="shopping"><span data-icon="shopping"></span><span data-i18n="shopping">購物</span></button>
+  <button type="button" class="punch event" data-type="event"><span data-icon="event"></span><span data-i18n="event">事件</span></button>
+  <button type="button" class="memo-btn" id="memoBtn" aria-expanded="false" aria-controls="memoPanel">
+      <span data-icon="memo"></span><span data-i18n="memo">備忘</span><b id="memoCount" hidden></b>
+    </button>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<dialog id="editDialog">
+  <form method="dialog" id="editForm">
+    <h2 data-i18n="editTitle">修改記錄</h2>
+    <label><span data-i18n="time">時間</span><input type="datetime-local" id="editTime" required></label>
+    <p data-i18n="changeType">更換類型</p>
+    <div class="type-choices" id="editTypes"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-close data-i18n="cancel">取消</button>
+      <button type="submit" class="btn primary" data-i18n="save">儲存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="exportDialog">
+  <form method="dialog">
+    <h2 data-i18n="exportCsv">匯出 CSV</h2>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-range="week" data-i18n="thisWeekRange">本週</button>
+      <button type="button" class="btn" data-range="month" data-i18n="thisMonth">本月</button>
+      <button type="button" class="btn" data-range="lastMonth" data-i18n="lastMonth">上月</button>
+      <button type="button" class="btn" data-range="all" data-i18n="allTime">全部</button>
+    </div>
+    <button type="button" class="btn" data-close data-i18n="cancel">取消</button>
+  </form>
+</dialog>
+
+<dialog id="loginDialog">
+  <form id="loginForm">
+    <h2 data-i18n="login">登入同步</h2>
+    <p data-i18n="loginHint">登入後可在多個裝置間同步記錄</p>
+    <label>Email<input id="loginEmail" type="email" name="email" autocomplete="username" required></label>
+    <label><span data-i18n="password">密碼</span><input id="loginPass" type="password" name="password" autocomplete="current-password" required></label>
+    <p class="error" id="loginError" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-close data-i18n="cancel">取消</button>
+      <button type="submit" class="btn primary" data-i18n="signIn">登入</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="app.js"></script>
 </body>
 </html>

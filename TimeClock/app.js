@@ -13,803 +13,941 @@ const fbReady = typeof firebase !== 'undefined';
 if (fbReady) firebase.initializeApp(firebaseConfig);
 const auth = fbReady ? firebase.auth() : null;
 const ALLOWED_EMAILS = new Set(['chiwen1989@gmail.com']);
-const localCacheKey = 'daKaLocalTimes';
+const CACHE_KEY = 'daKaLocalTimes';
+const PENDING_KEY = 'daKaPending'; // 尚未上傳的變更 { id: 'set' | 'del' }
 
-// 型別元數據
-const TYPE_META = {
-  commute: { label: '通勤', className: 'tag-commute' },
-  work: { label: '工作', className: 'tag-work' },
-  shopping: { label: '購物', className: 'tag-shopping' },
-  event: { label: '事件', className: 'tag-event' },
-  unknown: { label: '未知', className: 'tag-unknown' }
+const TYPE_KEYS = ['commute', 'work', 'shopping', 'event'];
+
+// ============================================================
+// 語言與深淺色（預設：繁體中文、深色）
+// ============================================================
+
+const TEXT = {
+  'zh-Hant': {
+    appTitle: 'Da Ka - 打卡', exportCsv: '匯出 CSV', thisWeekRange: '本週', thisMonth: '本月', lastMonth: '上月', allTime: '全部', date: '日期', weekdayName: '星期', workTotal: '工作時數合計', outTotal: '外出時間合計', nothingExport: '這段期間沒有記錄', workHours: '今日工作', outHours: '今日外出', thisWeek: '本週', changeType: '更換類型', changed: '已修改', memo: '備忘', memoHint: '記點什麼…', add: '新增', memoEmpty: '還沒有備忘', weekday: i => '週' + '日一二三四五六'[i],
+    commute: '通勤', work: '工作', shopping: '購物', event: '事件', unknown: '未知', all: '全部',
+    leave: '出門', home: '返家',
+    more: '更多', login: '登入同步', logout: '登出', clear: '清除全部',
+    toLight: '淺色模式', toDark: '深色模式', otherLang: 'English',
+    editTitle: '修改記錄', time: '時間', type: '類型', cancel: '取消', save: '儲存',
+    loginHint: '登入後可在多個裝置間同步記錄', password: '密碼', signIn: '登入', loginFailed: '登入失敗：',
+    running: '進行中的計時', filter: '依類型篩選', note: '備註', editEntry: '修改時間或類型',
+    start: '計時', stop: '停止', remove: '刪除', counting: '計時中', timed: '計時',
+    today: '今天', yesterday: '昨天', count: n => `${n} 筆`, todayCount: n => `今天 ${n} 筆`,
+    emptyType: '這個類型還沒有記錄', empty: '還沒有記錄，點下方按鈕開始打卡',
+    local: '本機・未登入', syncFailed: '同步失敗', offline: n => `離線・${n} 筆待上傳`, syncing: '同步中…', synced: '已同步',
+    recorded: '已記錄', addNote: '寫備註', undo: '復原', undone: '已復原', deleted: '已刪除',
+    confirmClear: (n, cloud) => `確定清除全部 ${n} 筆記錄？${cloud ? '（雲端也會一併刪除）' : '（只清除這台裝置）'}`,
+    cleared: n => `已清除 ${n} 筆`, nothing: '目前沒有記錄',
+    noFirebase: 'Firebase 無法載入，目前只能離線使用', denied: '未授權的帳號拒絕存取：'
+  },
+  en: {
+    appTitle: 'Da Ka', exportCsv: 'Export CSV', thisWeekRange: 'This week', thisMonth: 'This month', lastMonth: 'Last month', allTime: 'All', date: 'Date', weekdayName: 'Day', workTotal: 'Total work', outTotal: 'Total time out', nothingExport: 'No entries in this period', workHours: 'Work today', outHours: 'Out today', thisWeek: 'This week', changeType: 'Change type', changed: 'Changed', memo: 'Memo', memoHint: 'Jot something down…', add: 'Add', memoEmpty: 'No memos yet', weekday: i => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][i],
+    commute: 'Commute', work: 'Work', shopping: 'Shop', event: 'Event', unknown: 'Other', all: 'All',
+    leave: 'Leave', home: 'Home',
+    more: 'More', login: 'Sign in to sync', logout: 'Sign out', clear: 'Clear all',
+    toLight: 'Light mode', toDark: 'Dark mode', otherLang: '繁體中文',
+    editTitle: 'Edit entry', time: 'Time', type: 'Type', cancel: 'Cancel', save: 'Save',
+    loginHint: 'Sign in to sync entries across devices', password: 'Password', signIn: 'Sign in', loginFailed: 'Sign-in failed: ',
+    running: 'Running timers', filter: 'Filter by type', note: 'Note', editEntry: 'Edit time or type',
+    start: 'Timer', stop: 'Stop', remove: 'Delete', counting: 'Timing', timed: 'Timed',
+    today: 'Today', yesterday: 'Yesterday', count: n => `${n} ${n === 1 ? 'entry' : 'entries'}`, todayCount: n => `${n} today`,
+    emptyType: 'No entries of this type yet', empty: 'No entries yet. Tap a button below.',
+    local: 'Local only', syncFailed: 'Sync failed', offline: n => `Offline · ${n} pending`, syncing: 'Syncing…', synced: 'Synced',
+    recorded: 'Recorded', addNote: 'Add note', undo: 'Undo', undone: 'Undone', deleted: 'Deleted',
+    confirmClear: (n, cloud) => `Clear all ${n} entries? ${cloud ? '(Cloud data is deleted too)' : '(This device only)'}`,
+    cleared: n => `Cleared ${n}`, nothing: 'No entries',
+    noFirebase: 'Firebase failed to load. Offline only.', denied: 'Account not authorized: '
+  }
 };
 
-// 全局狀態
-let userId = null;
-let times = [];
-let timers = {};
-let syncState = 'OFFLINE';
-let lastSyncAt = '';
-let isFirstSync = true;
-let firebaseTimesRef = null;
-let firebaseTimesListener = null;
-let saveTimer = null;
-let btnsInitialized = false;
-let initAfterAuthCalled = false;
-let clockIntervalId = null; // 修正：用來記錄時鐘定時器，避免重複設定
+let lang = localStorage.getItem('daKaLang') === 'en' ? 'en' : 'zh-Hant';
+let theme = localStorage.getItem('daKaTheme') === 'light' ? 'light' : 'dark';
 
-// ============================================================
-// DOM 元素引用
-// ============================================================
-
-// ============================================================
-// 核心功能
-// ============================================================
-
-function loadLocalCache() {
-  try {
-    const raw = localStorage.getItem(localCacheKey);
-    return raw ? normalizeTimes(JSON.parse(raw)) : [];
-  } catch { return []; }
+function t(key, ...args) {
+  const value = TEXT[lang][key];
+  return typeof value === 'function' ? value(...args) : value;
 }
 
-function persistLocalCache() {
-  localStorage.setItem(localCacheKey, JSON.stringify(times));
+const typeName = type => t(type === 'memo' || TYPE_KEYS.includes(type) ? type : 'unknown');
+
+// 線條圖示（24x24）
+const ICONS = {
+  leave: '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>',
+  home: '<path d="M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6"/>',
+  commute: '<path d="M4 8h13M14 4l4 4-4 4M20 16H7M10 12l-4 4 4 4"/>',
+  work: '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>',
+  shopping: '<path d="M5 8h14l-1 12H6zM9 10V7a3 3 0 0 1 6 0v3"/>',
+  event: '<path d="M6 21V4M6 5h12l-3 4 3 4H6"/>',
+  all: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',
+  unknown: '<circle cx="12" cy="12" r="8"/>',
+  play: '<path class="solid" d="M8 5l11 7-11 7z"/>',
+  stop: '<path class="solid" d="M7 7h10v10H7z"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+  moon: '<path d="M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z"/>',
+  memo: '<path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/>',
+  more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>'
+};
+
+function icon(name) {
+  const span = document.createElement('span');
+  span.className = 'icon';
+  span.setAttribute('aria-hidden', 'true');
+  span.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[name] || ICONS.unknown}</svg>`; // 固定字串，無使用者輸入
+  return span;
 }
 
-function normalizeTimes(items) {
-  if (!Array.isArray(items)) return [];
-  return items.map(item => ({
-    id: item.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#fbfaf7' : '#171716';
+  const label = t(theme === 'light' ? 'toDark' : 'toLight');
+  $('themeBtn').replaceChildren(icon(theme === 'light' ? 'moon' : 'sun'));
+  $('themeBtn').setAttribute('aria-label', label);
+  $('themeBtn').title = label;
+}
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.title = t('appTitle');
+  document.querySelectorAll('[data-i18n]').forEach(node => { node.textContent = t(node.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-label]').forEach(node => { node.setAttribute('aria-label', t(node.dataset.i18nLabel)); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(node => { node.placeholder = t(node.dataset.i18nPh); });
+  $('langBtn').replaceChildren(icon('globe'), el('span', '', lang === 'en' ? '中' : 'EN'));
+  $('langBtn').setAttribute('aria-label', t('otherLang'));
+  $('langBtn').title = t('otherLang');
+  applyTheme();
+}
+
+const $ = id => document.getElementById(id);
+
+// ============================================================
+// 狀態
+// ============================================================
+
+let times = load(CACHE_KEY, []).map(normalize);
+// 舊版沒有 pending 紀錄：把本機資料全部視為待上傳（沿用「本機優先」的合併方式）
+let pending = load(PENDING_KEY, null) || Object.fromEntries(times.map(t => [t.id, 'set']));
+let remoteRef = null;
+let synced = false;       // 收到雲端第一份資料後才可以寫入
+let syncError = false;
+let filter = 'all';
+const openDays = new Map(); // 日期 -> 是否展開
+const noteTimers = {};
+let composing = false;    // 中文輸入法組字中，不可重繪
+let renderQueued = false;
+
+function load(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+  catch { return fallback; }
+}
+
+function normalize(item) {
+  return {
+    id: item.id || newId(),
     t: Number(item.t) || Date.now(),
     type: item.type || 'work',
     note: item.note || '',
-    startTime: item.startTime ? Number(item.startTime) : null
-  }));
+    startTime: item.startTime ? Number(item.startTime) : null,
+    dur: item.dur != null ? Number(item.dur) : null
+  };
 }
 
-function normalizeRemoteSnapshot(snapshot) {
-  if (!snapshot) return [];
-  return Object.entries(snapshot).map(([id, item]) => ({
-    id,
-    t: Number(item.t) || Date.now(),
-    type: item.type || 'work',
-    note: item.note || '',
-    startTime: item.startTime ? Number(item.startTime) : null
-  }));
+// 寫到雲端的欄位
+const payload = item => item
+  ? { t: item.t, type: item.type, note: item.note, startTime: item.startTime, dur: item.dur ?? null }
+  : null;
+
+function newId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function getGroupedTimes() {
-  const groups = {};
-  // 修正：不再回傳高風險的 i 索引，保留物件本身引用，排序由原有邏輯處理
-  const indexed = times.map((item) => ({ item }));
-  indexed.sort((a, b) => b.item.t - a.item.t);
-  indexed.forEach(({ item }) => {
-    const d = new Date(item.t);
-    const k = `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`;
-    if (!groups[k]) groups[k] = [];
-    groups[k].push({ item });
-  });
-  return Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0]));
+function persist() {
+  localStorage.setItem(CACHE_KEY, JSON.stringify(times));
+  localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
 }
 
-function formatDateKey(date) {
-  const y = date.getFullYear();
-  const m = (date.getMonth() + 1).toString().padStart(2, '0');
-  const d = date.getDate().toString().padStart(2, '0');
-  return `${y}-${m}-${d}`;
+const find = id => times.find(t => t.id === id);
+
+// 備忘錄和打卡記錄存在同一份資料（type: 'memo'），沿用同一套同步與離線處理
+const records = () => times.filter(e => e.type !== 'memo');
+const memos = () => times.filter(e => e.type === 'memo').sort((a, b) => b.t - a.t);
+
+// ============================================================
+// 同步（逐筆寫入，不會整包覆蓋其他裝置的資料）
+// ============================================================
+
+function save(id, { delay = 0 } = {}) {
+  pending[id] = find(id) ? 'set' : 'del';
+  persist();
+  clearTimeout(noteTimers[id]);
+  if (delay) noteTimers[id] = setTimeout(() => upload(id), delay);
+  else upload(id);
 }
 
-function formatEntryTime(date) {
-  const h = date.getHours().toString().padStart(2, '0');
-  const m = date.getMinutes().toString().padStart(2, '0');
-  return `${h}:${m}`;
-}
-
-function formatMsToHMS(ms) {
-  if (typeof ms !== 'number' || Number.isNaN(ms) || ms < 0) return '00:00:00';
-  const totalSeconds = Math.floor(ms / 1000);
-  const h = Math.floor(totalSeconds / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = totalSeconds % 60;
-  const pad = n => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(s)}`;
-}
-
-function getTypeColorClass(type) {
-  switch (type) {
-    case 'commute': return 'border-sky-500/30 bg-sky-500/10 text-sky-300';
-    case 'work': return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300';
-    case 'shopping': return 'border-violet-500/30 bg-violet-500/10 text-violet-300';
-    case 'event': return 'border-orange-500/30 bg-orange-500/10 text-orange-300';
-    default: return 'border-slate-600 bg-slate-900/70 text-slate-400';
-  }
-}
-
-function getTimerDisplay(item) {
-  if (!timers[item.id]) return '00:00:00';
-  return formatMsToHMS(Date.now() - timers[item.id].startTime);
-}
-
-function getTimerBtnClass(item) {
-  return timers[item.id]
-    ? 'timerBtn running'
-    : 'timerBtn';
-}
-
-function render() {
-  if (!log) return;
-
-  log.innerHTML = '';
-  recordCountLabel.textContent = times.length;
-  recordStat.textContent = times.length;
-
-  const groups = getGroupedTimes();
-
-  if (!groups.length) {
-    const empty = document.createElement('div');
-    empty.className = 'stat-card rounded-lg border border-slate-800 bg-slate-950/70 p-4';
-    empty.innerHTML = '<span class="mb-1 block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">目前沒有記錄</span><strong class="mt-1 block text-sm font-semibold text-slate-100">按「通勤 / 工作 / 購物 / 事件」開始</strong><small class="mt-1 block text-[10px] text-slate-500">資料會同步到 Firebase 與本機快取</small>';
-    log.appendChild(empty);
-    calcSelectedSummary();
-    return;
-  }
-
-  const today = new Date();
-  const todayKey = formatDateKey(today);
-
-  groups.forEach(([date, entries]) => {
-    const det = document.createElement('div');
-    det.className = 'group overflow-hidden rounded-lg border border-slate-800 bg-slate-900/70';
-
-    const sum = document.createElement('div');
-    sum.className = 'flex cursor-pointer items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/60 px-3 py-2.5 text-[12px] text-slate-200';
-    sum.innerHTML = `
-      <div class="flex items-center justify-between w-full">
-        <span class="group-title flex items-center gap-2">
-          <strong class="text-sky-300">${date}</strong>
-          <span class="rounded border border-slate-700 bg-slate-900/70 px-2 py-0.5 text-[10px] text-slate-400">${entries.length} 筆</span>
-        </span>
-        <div class="flex items-center gap-2">
-          <button type="button" class="!px-6 py-1.5 text-[11px] bg-slate-800 border border-slate-700 rounded hover:bg-slate-700 text-sky-300" onclick="event.stopPropagation(); exportToTxt('${date}')">TXT</button>
-          <button type="button" class="!px-6 py-1.5 text-[11px] bg-slate-800 border border-slate-700 rounded hover:bg-slate-700 text-blue-400" onclick="event.stopPropagation(); exportToIcs('${date}')">iCal</button>
-        </div>
-      </div>
-    `;
-
-    const wrap = document.createElement('div');
-    wrap.className = 'entries space-y-2 p-2';
-    wrap.style.display = date === todayKey ? '' : 'none';
-
-    sum.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      wrap.style.display = wrap.style.display === 'none' ? '' : 'none';
+function upload(id) {
+  if (!remoteRef || !synced || !pending[id]) return;
+  const item = find(id);
+  const data = payload(item);
+  const sent = JSON.stringify(data);
+  const ref = remoteRef.child(id);
+  (data ? ref.set(data) : ref.remove())
+    .then(() => {
+      // 上傳期間如果又改過，保留 pending
+      if (JSON.stringify(payload(find(id))) === sent) delete pending[id];
+      syncError = false;
+      persist();
+      renderSync();
+    })
+    .catch(err => {
+      console.error('同步失敗:', err);
+      syncError = true;
+      renderSync();
     });
+  renderSync();
+}
 
-    det.appendChild(sum);
+function applyRemote(data) {
+  const merged = new Map(Object.entries(data || {}).map(([id, item]) => [id, normalize({ ...item, id })]));
+  // 尚未上傳的本機變更優先
+  for (const [id, op] of Object.entries(pending)) {
+    const local = find(id);
+    if (op === 'del') merged.delete(id);
+    else if (local) merged.set(id, local);
+    else delete pending[id];
+  }
+  times = [...merged.values()];
+  persist();
+}
 
-    entries.forEach(({ item }) => {
-      wrap.appendChild(createEntryElement(item));
-    });
-
-    det.appendChild(wrap);
-    log.appendChild(det);
+function connect(uid) {
+  disconnect();
+  remoteRef = firebase.database().ref(`users/${uid}/times`);
+  remoteRef.on('value', snapshot => {
+    applyRemote(snapshot.val());
+    syncError = false;
+    if (!synced) {
+      synced = true;
+      Object.keys(pending).forEach(upload);
+    }
+    render();
+  }, err => {
+    console.error('Firebase 讀取失敗:', err);
+    syncError = true;
+    renderSync();
   });
-
-  calcSelectedSummary();
 }
 
-function createEntryElement(item) {
-  const row = document.createElement('article');
-  row.className = 'entry rounded-lg border border-slate-800 bg-slate-950/70 p-3';
-
-  const main = document.createElement('div');
-  main.className = 'entry-main flex flex-col gap-2';
-
-  // 時間和類型標籤
-  const top = document.createElement('div');
-  top.className = 'entry-top flex flex-wrap items-center gap-2';
-
-  const tTxt = document.createElement('span');
-  tTxt.className = 'entry-time text-[12px] font-semibold text-slate-100';
-  tTxt.textContent = formatEntryTime(new Date(item.t));
-
-  const typeTag = document.createElement('span');
-  const meta = TYPE_META[item.type] || TYPE_META.unknown;
-  const colorClass = getTypeColorClass(item.type);
-  typeTag.className = `tag rounded-full border px-2 py-0.5 text-[10px] font-semibold ${colorClass}`;
-  typeTag.textContent = meta.label;
-
-  top.append(tTxt, typeTag);
-  main.appendChild(top);
-
-  // 備註輸入
-  const note = document.createElement('input');
-  note.className = 'entry-note w-full rounded-md border border-slate-700 bg-slate-900/80 px-2.5 py-2 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none';
-  note.type = 'text';
-  note.placeholder = '備註';
-  note.value = item.note || '';
-  note.dataset.id = item.id; // 修正：綁定唯一 ID
-  note.addEventListener('input', onNoteInput);
-  main.appendChild(note);
-
-  // 計時控制列
-  const controls = document.createElement('div');
-  controls.className = 'entry-controls';
-
-  const timerBtn = document.createElement('button');
-  timerBtn.type = 'button';
-  timerBtn.className = `ctrl-btn ${timers[item.id] ? 'btn-stop' : 'btn-start'}`;
-  timerBtn.dataset.entryId = item.id;
-  timerBtn.innerHTML = timers[item.id]
-    ? '<span>⏹</span> 停止計時'  // 安全：固定文字，無使用者輸入
-    : '<span>▶</span> 計時';
-  timerBtn.onclick = () => startTimerById(item.id);
-
-  const timerDisp = document.createElement('span');
-  timerDisp.className = 'timer-display';
-  timerDisp.dataset.entryId = item.id;
-  timerDisp.textContent = getTimerDisplay(item);
-
-  const delBtn = document.createElement('button');
-  delBtn.type = 'button';
-  delBtn.className = 'ctrl-btn btn-delete';
-  delBtn.textContent = '🗑 刪除';
-  delBtn.onclick = e => { e.stopPropagation(); removeEntryById(item.id); };
-
-  controls.append(timerBtn, timerDisp, delBtn);
-  main.appendChild(controls);
-
-  row.appendChild(main);
-  return row;
-}
-
-function calcSelectedSummary() {
-  const commuteCount = times.filter(t => t.type === 'commute').length;
-  const workCount = times.filter(t => t.type === 'work').length;
-  const shoppingCount = times.filter(t => t.type === 'shopping').length;
-  const eventCount = times.filter(t => t.type === 'event').length;
-
-  if (commuteCountStat) commuteCountStat.textContent = commuteCount;
-  if (workCountStat) workCountStat.textContent = workCount;
-  if (shoppingCountStat) shoppingCountStat.textContent = shoppingCount;
-  if (eventCountStat) eventCountStat.textContent = eventCount;
+function disconnect() {
+  if (remoteRef) remoteRef.off('value');
+  remoteRef = null;
+  synced = false;
+  syncError = false;
 }
 
 // ============================================================
 // 記錄操作
 // ============================================================
 
-function addEntry(type, note = '', startTime = null) {
-  const newItem = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    t: Date.now(),
-    type,
-    note,
-    startTime
-  };
-  times.push(newItem);
-  persistLocalCache();
-  queueSave();
+function addEntry(type, note = '') {
+  const item = { id: newId(), t: Date.now(), type, note, startTime: null };
+  times.push(item);
+  openDays.set(dayKey(item.t), true);
+  if (filter !== 'all' && filter !== type) filter = 'all';
+  save(item.id);
   render();
-  return newItem;
+
+  const label = `${t('recorded')} ${typeName(type)}${note ? '・' + note : ''} ${hhmm(item.t)}`;
+  const actions = [[t('undo'), () => removeEntry(item.id, false)]];
+  if (type !== 'commute') {
+    actions.unshift(
+      [t('addNote'), () => focusNote(item.id)],
+      [t('start'), () => toggleTimer(item.id)]
+    );
+  }
+  toast(label, actions);
 }
 
-function promptForNoteAndAddEntry(type) {
-  if (type === 'commute') {
-    const tripType = confirm('通勤類型？\n按「確定」= 出門\n按「取消」= 返家');
-    const note = tripType ? '出門' : '返家';
-    addEntry('commute', note);
-    return;
-  }
-
-  const note = prompt('請輸入備註（可留空）');
-  if (note === null) return;
-
-  const newItem = addEntry(type, note || '');
-
-  const startTimer = confirm('是否立即開始計時？\n\n按「確定」：自動開始計時\n按「取消」：僅保存備註');
-  if (startTimer) {
-    startTimerById(newItem.id); // 修正：直接用 ID 啟動
-  }
-}
-
-// 修正：完全改用 ID 定位刪除，徹底移除舊有不安全的 index 依賴
-function removeEntryById(id) {
-  if (!id) return;
-
-  if (timers[id]) {
-    clearInterval(timers[id].intervalId);
-    delete timers[id];
-  }
-
+function removeEntry(id, undoable = true) {
+  const item = find(id);
+  if (!item) return;
   times = times.filter(t => t.id !== id);
-  persistLocalCache();
-
-  if (fbReady && userId && firebaseTimesRef) {
-    setSyncState('SYNCING', new Date().toLocaleTimeString('zh-Hant'));
-    firebaseTimesRef.child(id).remove()
-      .then(() => setSyncState('SYNCED', new Date().toLocaleTimeString('zh-Hant')))
-      .catch(() => setSyncState('OFFLINE', lastSyncAt || ''));
-  }
-
+  save(id);
   render();
+  if (!undoable) return toast(t('undone'));
+  toast(`${t('deleted')} ${typeName(item.type)} ${hhmm(item.t)}`, [[t('undo'), () => {
+    times.push(item);
+    save(id);
+    render();
+  }]]);
 }
 
 function clearAll() {
-  if (!confirm('確定清除全部時間？')) return;
-  times = [];
-  for (const k in timers) clearInterval(timers[k].intervalId);
-  timers = {};
-  persistLocalCache();
+  if (!confirm(t('confirmClear', records().length, !!remoteRef))) return;
+  const removed = records();
+  times = memos();
+  if (remoteRef) removed.forEach(t => save(t.id));
+  else removed.forEach(e => delete pending[e.id]);
+  persist();
   render();
-  if (fbReady && userId && firebaseTimesRef) {
-    setSyncState('SYNCING', new Date().toLocaleTimeString('zh-Hant'));
-    firebaseTimesRef.set(null)
-      .then(() => setSyncState('SYNCED', new Date().toLocaleTimeString('zh-Hant')));
-  } else {
-    setSyncState('OFFLINE', new Date().toLocaleTimeString('zh-Hant'));
-  }
-}
-
-// 修正：透過 dataset.id 尋找正確的物件
-function onNoteInput(e) {
-  const id = e.target.dataset.id;
-  const item = times.find(t => t.id === id);
-  if (!item) return;
-  item.note = e.target.value;
-  queueSave();
-}
-
-// ============================================================
-// 計時器功能
-// ============================================================
-
-// 修正：全改用 ID 驅動控制，避免 Index 排序後錯位
-function startTimerById(id) {
-  const item = times.find(t => t.id === id);
-  if (!item) return;
-
-  if (timers[item.id]) {
-    clearInterval(timers[item.id].intervalId);
-    const elapsed = Date.now() - item.startTime;
-    delete timers[item.id];
-    item.startTime = null; // 停止後清空開始時間，防重啟判定錯誤
-    item.note = `${item.note || ''}${item.note ? ' | ' : ''}計時 ${formatMsToHMS(elapsed)}`;
-    persistLocalCache();
-    queueSave();
+  toast(t('cleared', removed.length), [[t('undo'), () => {
+    times = times.concat(removed);
+    removed.forEach(t => save(t.id));
     render();
+  }]]);
+}
+
+function toggleTimer(id) {
+  const item = find(id);
+  if (!item) return;
+  if (item.startTime) {
+    item.dur = timedMs(item) + (Date.now() - item.startTime);
+    item.startTime = null;
   } else {
-    const nowTime = Date.now();
-    timers[item.id] = {
-      startTime: nowTime,
-      intervalId: setInterval(() => {
-        const display = document.querySelector(`.timer-display[data-entry-id="${item.id}"]`);
-        if (display) {
-          display.textContent = formatMsToHMS(Date.now() - timers[item.id].startTime);
-        }
-      }, 1000)
-    };
-    item.startTime = nowTime;
-    persistLocalCache();
-    queueSave();
-    render();
+    item.startTime = Date.now();
   }
+  save(id);
+  render();
 }
 
-function rehydrateTimers() {
-  setTimeout(() => {
-    let hasRunning = false;
-    times.forEach((item) => {
-      if (item.startTime && !item.note?.includes('計時') && !timers[item.id]) {
-        timers[item.id] = {
-          startTime: item.startTime,
-          intervalId: setInterval(() => {
-            const displayElement = document.querySelector(`.timer-display[data-entry-id="${item.id}"]`);
-            if (displayElement) {
-              displayElement.textContent = formatMsToHMS(Date.now() - timers[item.id].startTime);
-            }
-          }, 1000)
-        };
-        hasRunning = true;
-      }
-    });
-    if (hasRunning) {
-      render();
-    }
-  }, 0);
-}
-
-// ============================================================
-// 按鈕初始化
-// ============================================================
-
-function initBtns() {
-  if (btnsInitialized) return;
-
-  const commuteBtn = document.getElementById('commuteBtn');
-  const workBtn = document.getElementById('workBtn');
-  const shoppingBtn = document.getElementById('shoppingBtn');
-  const eventBtn = document.getElementById('eventBtn');
-  const clearBtn = document.getElementById('clearBtn');
-  const refreshBtn = document.getElementById('refreshBtn');
-  const exportBtn = document.getElementById('exportBtn');
-
-  btnsInitialized = true;
-
-  if (commuteBtn) commuteBtn.onclick = () => promptForNoteAndAddEntry('commute');
-  if (workBtn) workBtn.onclick = () => promptForNoteAndAddEntry('work');
-  if (shoppingBtn) shoppingBtn.onclick = () => promptForNoteAndAddEntry('shopping');
-  if (eventBtn) eventBtn.onclick = () => promptForNoteAndAddEntry('event');
-  if (clearBtn) clearBtn.onclick = clearAll;
-  if (refreshBtn) refreshBtn.onclick = () => location.reload();
-  if (exportBtn) {
-    exportBtn.onclick = () => {
-      if (exportMenu) {
-        exportMenu.style.display = exportMenu.style.display === 'block' ? 'none' : 'block';
-      }
-    };
-  }
-
-
-  if (!document.dataset?._exportMenuListener) {
-    document.addEventListener('click', e => {
-      if (exportMenu && !e.target.closest('.dropdown')) {
-        exportMenu.style.display = 'none';
-      }
-    });
-    if (!document.dataset) document.dataset = {};
-    document.dataset._exportMenuListener = 'true';
+function focusNote(id) {
+  const item = find(id);
+  if (!item) return;
+  openDays.set(dayKey(item.t), true);
+  render();
+  const input = document.querySelector(`.note[data-id="${id}"]`);
+  if (input) {
+    input.scrollIntoView({ block: 'center' });
+    input.focus();
   }
 }
 
 // ============================================================
-// Firebase 同步
+// 格式
 // ============================================================
 
-function setupFirebaseListener() {
-  cleanupFirebaseListener();
-  if (!userId) return;
+const pad = n => String(n).padStart(2, '0');
 
-  firebaseTimesRef = firebase.database().ref(`users/${userId}/times`);
-  isFirstSync = true;
+function dayKey(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
-  firebaseTimesListener = firebaseTimesRef.on('value', snapshot => {
-    const remoteData = snapshot.val();
-    const remoteItems = normalizeRemoteSnapshot(remoteData);
+function hhmm(ms) {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
-    // 修正：使用純文字結構比對，阻斷因為非同步傳輸產生的無窮重繪與 UI 卡死
-    const fingerprint = items => JSON.stringify(
-      items.map(t => ({ id: t.id, t: t.t, type: t.type, note: t.note, startTime: t.startTime }))
-        .sort((a, b) => a.id.localeCompare(b.id))
-    );
-    const localStr = fingerprint(times);
-    const remoteStr = fingerprint(remoteItems);
+function duration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}
 
-    if (localStr !== remoteStr) {
-      if (isFirstSync) {
-        // ponytail: merge by ID, prefer local for conflicts (offline changes survive)
-        const merged = new Map(remoteItems.map(r => [r.id, r]));
-        times.forEach(t => { merged.set(t.id, t); });
-        times = Array.from(merged.values());
-      } else {
-        times = remoteItems;
-      }
-      persistLocalCache();
-      rehydrateTimers();
-      render();
-    }
-    setSyncState('SYNCED', new Date().toLocaleTimeString('zh-Hant'));
-    isFirstSync = false;
-  }, err => {
-    console.error('Firebase 讀取失敗:', err);
-    setSyncState('OFFLINE', lastSyncAt || '');
+function dayTitle(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  const weekday = t('weekday', new Date(y, m - 1, d).getDay());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (key === dayKey(Date.now())) return `${t('today')} ${m}/${d} ${weekday}`;
+  if (key === dayKey(yesterday)) return `${t('yesterday')} ${m}/${d} ${weekday}`;
+  return `${key} ${weekday}`;
+}
+
+// ============================================================
+// 時數統計
+// ============================================================
+
+// 已結束的計時總和；舊版把時長寫在備註裡，沒有 dur 時從備註讀
+function timedMs(item) {
+  if (item.dur != null) return item.dur;
+  let total = 0;
+  for (const [, h, m, s] of item.note.matchAll(/(?:計時|Timed) (\d+):(\d\d):(\d\d)/g)) {
+    total += (h * 3600 + m * 60 + Number(s)) * 1000;
+  }
+  return total;
+}
+
+// 工作時數＝工作記錄的計時（含進行中），依打卡日期歸屬
+function workByDay(now) {
+  const days = {};
+  records().filter(e => e.type === 'work').forEach(e => {
+    const key = dayKey(e.t);
+    days[key] = (days[key] || 0) + timedMs(e) + (e.startTime ? now - e.startTime : 0);
   });
+  return days;
 }
 
-function cleanupFirebaseListener() {
-  if (firebaseTimesRef && firebaseTimesListener) {
-    firebaseTimesRef.off('value', firebaseTimesListener);
-  }
-  firebaseTimesRef = null;
-  firebaseTimesListener = null;
-}
-
-function setSyncState(state, time = '') {
-  syncState = state;
-  lastSyncAt = time;
-  if (syncBadge) syncBadge.textContent = state;
-  if (syncStateLabel) syncStateLabel.textContent = state === 'OFFLINE' ? '離線' : (state === 'SYNCING' ? '同步中...' : '已同步');
-  if (updatedAtLabel) updatedAtLabel.textContent = time ? '最後更新：' + time : '';
-}
-
-function queueSave() {
-  if (saveTimer) clearTimeout(saveTimer); // 修正 Debounce 機制防抖
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    if (!fbReady || !userId || !firebaseTimesRef) return;
-    setSyncState('SYNCING', new Date().toLocaleTimeString('zh-Hant'));
-    saveToFirebase();
-  }, 700);
-}
-
-// 修正：重寫正確的扁平資料物件（Payload）更新邏輯
-function saveToFirebase() {
-  if (!fbReady || !userId || !firebaseTimesRef) return;
-
-  const payload = {};
-  times.forEach(t => {
-    payload[t.id] = {
-      t: t.t,
-      type: t.type,
-      note: t.note,
-      startTime: t.startTime
-    };
+// 外出時間＝出門到下一次返家（超過 24 小時視為漏打卡）；今天還沒返家就算到現在
+function outByDay(now) {
+  const days = {};
+  const add = (from, to) => { days[dayKey(from)] = (days[dayKey(from)] || 0) + (to - from); };
+  let left = null;
+  records().filter(e => e.type === 'commute').sort((a, b) => a.t - b.t).forEach(e => {
+    const kind = kindOf(e);
+    if (kind === 'leave') left = e.t;
+    if (kind === 'home' && left !== null) {
+      if (e.t - left < 864e5) add(left, e.t);
+      left = null;
+    }
   });
+  if (left !== null && left < now && dayKey(left) === dayKey(now)) add(left, now);
+  return days;
+}
 
-  firebaseTimesRef.set(payload)
-    .then(() => {
-      setSyncState('SYNCED', new Date().toLocaleTimeString('zh-Hant'));
-    })
-    .catch(err => {
-      console.error('[saveToFirebase] 同步失敗:', err);
-      setSyncState('OFFLINE', lastSyncAt || '');
-    });
+function hm(ms) {
+  const minutes = Math.floor(ms / 60000);
+  return `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
+}
+
+function renderStats() {
+  const now = Date.now();
+  const today = dayKey(now);
+  const monday = new Date();
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  const weekStart = dayKey(monday);
+  const week = days => Object.entries(days)
+    .filter(([key]) => key >= weekStart && key <= today)
+    .reduce((sum, [, ms]) => sum + ms, 0);
+
+  $('stats').replaceChildren(...[['work', 'workHours', workByDay(now)], ['commute', 'outHours', outByDay(now)]].map(([type, label, days]) => {
+    const card = el('div', `stat ${type}`);
+    const title = el('span', 'stat-title');
+    title.append(icon(type === 'work' ? 'clock' : 'leave'), el('span', '', t(label)));
+    const value = el('b', '', hm(days[today] || 0));
+    card.append(title, value, el('small', '', `${t('thisWeek')} ${hm(week(days))}`));
+    return card;
+  }));
 }
 
 // ============================================================
-// 匯出功能
+// CSV 匯出
 // ============================================================
 
-function exportToIcs(targetDate) {
-  if (!times.length) {
-    alert('目前沒有記錄可以匯出');
-    return;
-  }
-
-  const dateKey = targetDate || formatDateKey(new Date());
-  const targetEntries = times.filter(t => formatDateKey(new Date(t.t)) === dateKey);
-
-  if (!targetEntries.length) {
-    alert('該日期沒有記錄');
-    return;
-  }
-
-  const icsLines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//TimeClock//ZH',
-    'BEGIN:VEVENT',
-    `DTSTART:${dateKey.replace(/-/g, '')}`,
-    `DTEND:${dateKey.replace(/-/g, '')}`,
-    `SUMMARY:請填寫行程標題`,
-    `DESCRIPTION:${targetEntries.map(e => formatEntrySummary(e)).join('\\n')}`,
-    'END:VEVENT',
-    'END:VCALENDAR'
-  ];
-
-  const icsContent = icsLines.join('\r\n');
-  const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `timeclock-${dateKey}.ics`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-
-function exportToTxt(targetDate) {
-  if (!times.length) {
-    alert('目前沒有記錄可以匯出');
-    return;
-  }
-  let groups = getGroupedTimes();
-  if (targetDate) {
-    groups = groups.filter(([date]) => date === targetDate);
-  }
-  const lines = groups.flatMap(([date, entries]) => [
-    date,
-    ...entries.map(({ item }) => formatEntrySummary(item)),
-    ''
-  ]);
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `timeclock-${targetDate || formatDateKey(new Date())}.txt`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-
-
-function formatEntrySummary(item) {
-  const time = formatEntryTime(new Date(item.t));
-  const type = TYPE_META[item.type]?.label || '未知';
-  const note = item.note || '';
-  return `${type} ${time}${note ? ': ' + note : ''}`;
-}
-
-function updateNow() {
+// 回傳 [檔名用字串, 日期是否在範圍內]
+function exportRange(range) {
   const now = new Date();
-  const timeStr = now.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-  if (sideNowLabel) sideNowLabel.textContent = timeStr;
+  if (range === 'week') {
+    const from = new Date(now);
+    from.setDate(now.getDate() - (now.getDay() + 6) % 7);
+    const to = new Date(from);
+    to.setDate(from.getDate() + 6);
+    const [a, b] = [dayKey(from), dayKey(to)];
+    return [`week-${a}`, key => key >= a && key <= b];
+  }
+  if (range === 'month' || range === 'lastMonth') {
+    const month = dayKey(new Date(now.getFullYear(), now.getMonth() - (range === 'lastMonth' ? 1 : 0), 1)).slice(0, 7);
+    return [month, key => key.startsWith(month)];
+  }
+  return [`all-${dayKey(now)}`, () => true];
 }
 
-function showLoginBanner() {
-  const banner = document.getElementById('loginBanner');
-  if (banner) banner.classList.remove('hidden');
+function csvCell(value) {
+  let text = String(value);
+  if (/^(?:[=+@]|-(?=\S))/.test(text)) text = `'${text}`; // 避免 Excel 把備註當公式執行
+  return `"${text.replace(/"/g, '""')}"`;
 }
 
-function hideLoginBanner() {
-  const banner = document.getElementById('loginBanner');
-  if (banner) banner.classList.add('hidden');
+function buildCsv(inRange) {
+  const now = Date.now();
+  const entries = records().filter(e => inRange(dayKey(e.t))).sort((a, b) => a.t - b.t);
+  if (!entries.length) return null;
+
+  const rows = [['date', 'weekdayName', 'time', 'type', 'note', 'timed'].map(k => t(k))];
+  for (const e of entries) {
+    const kind = kindOf(e);
+    const spent = timedMs(e) + (e.startTime ? now - e.startTime : 0);
+    rows.push([
+      dayKey(e.t),
+      t('weekday', new Date(e.t).getDay()),
+      hhmm(e.t),
+      kind === 'leave' || kind === 'home' ? t(kind) : typeName(e.type),
+      e.type === 'commute' ? stripTrip(e.note) : e.note,
+      spent ? hm(spent) : ''
+    ]);
+  }
+  const total = days => Object.entries(days).filter(([key]) => inRange(key)).reduce((sum, [, ms]) => sum + ms, 0);
+  rows.push([], [t('workTotal'), '', '', '', '', hm(total(workByDay(now)))], [t('outTotal'), '', '', '', '', hm(total(outByDay(now)))]);
+
+  // 開頭的 BOM 讓 Excel 用 UTF-8 讀中文
+  return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-function isAuthorizedUser(user) {
-  const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  if (!email) return false;
-  return ALLOWED_EMAILS.has(email);
+function download(name, content) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportCsv(range) {
+  const [name, inRange] = exportRange(range);
+  const csv = buildCsv(inRange);
+  $('exportDialog').close();
+  if (!csv) return toast(t('nothingExport'));
+  download(`timeclock-${name}.csv`, csv);
 }
 
 // ============================================================
-// 初始化（只在 DOM 就緒後執行）
+// 畫面
 // ============================================================
 
-function initAfterAuth() {
-  if (initAfterAuthCalled) return;
-  initAfterAuthCalled = true;
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
-  // 恢復持久化的 userId（防页面刷新後丟失）
-  const savedUserId = localStorage.getItem('daKaUserId');
-  if (savedUserId) userId = savedUserId;
+function button(className, text, onClick) {
+  const node = el('button', className, text);
+  node.type = 'button';
+  node.onclick = onClick;
+  return node;
+}
 
-  log = document.getElementById('log');
-  recordCountLabel = document.getElementById('recordCountLabel');
-  recordStat = document.getElementById('recordStat');
-  commuteCountStat = document.getElementById('commuteCountStat');
-  workCountStat = document.getElementById('workCountStat');
-  shoppingCountStat = document.getElementById('shoppingCountStat');
-  eventCountStat = document.getElementById('eventCountStat');
-  exportMenu = document.getElementById('exportMenu');
-  syncBadge = document.getElementById('syncBadge');
-  syncStateLabel = document.getElementById('syncStateLabel');
-  updatedAtLabel = document.getElementById('updatedAtLabel');
-  sideNowLabel = document.getElementById('sideNowLabel');
-  userIdLabel = document.getElementById('userIdLabel');
+function groupByDay(items) {
+  const groups = new Map();
+  [...items].sort((a, b) => b.t - a.t).forEach(item => {
+    const key = dayKey(item.t);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  });
+  return [...groups];
+}
 
-  times = loadLocalCache();
+function render() {
+  if (composing) { renderQueued = true; return; }
 
-  if (!userId) syncState = 'OFFLINE';
-  lastSyncAt = '';
-  saveTimer = null;
+  // 重繪後保留正在輸入的游標位置
+  const active = document.activeElement;
+  const focus = active?.classList.contains('note')
+    ? { id: active.dataset.id, start: active.selectionStart, end: active.selectionEnd }
+    : null;
 
-  initBtns();
+  renderRunning();
+  renderStats();
+  renderMemos();
+  renderFilters();
+  renderLog();
+  renderSync();
+
+  if (focus) {
+    const input = document.querySelector(`.note[data-id="${focus.id}"]`);
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(focus.start, focus.end);
+    }
+  }
+}
+
+function renderRunning() {
+  $('running').replaceChildren(...times.filter(t => t.startTime).map(item => {
+    const card = el('div', `running-card ${item.type} ${kindOf(item)}`);
+    const info = el('div', 'running-info');
+    info.append(
+      el('span', 'running-label', `${t('counting')}・${typeName(item.type)}${item.note ? '・' + item.note : ''}`),
+      timerSpan(item)
+    );
+    const stop = button('btn stop', '', () => toggleTimer(item.id));
+    stop.append(icon('stop'), el('span', '', t('stop')));
+    const mark = icon('clock');
+    mark.classList.add('running-icon');
+    card.append(mark, info, stop);
+    return card;
+  }));
+}
+
+function timerSpan(item) {
+  const span = el('span', 'timer', duration(Date.now() - item.startTime));
+  span.dataset.start = item.startTime;
+  return span;
+}
+
+// ============================================================
+// 備忘錄
+// ============================================================
+
+function renderMemos() {
+  const list = memos();
+  $('memoCount').textContent = list.length;
+  $('memoCount').hidden = !list.length;
+  if (!list.length) {
+    $('memoList').replaceChildren(el('p', 'memo-empty', t('memoEmpty')));
+    return;
+  }
+  $('memoList').replaceChildren(...list.map(item => {
+    const row = el('div', 'memo');
+    const d = new Date(item.t);
+    const text = el('input', 'note');
+    text.type = 'text';
+    text.value = item.note;
+    text.dataset.id = item.id;
+    text.setAttribute('aria-label', t('memo'));
+    text.oninput = () => {
+      const current = find(item.id);
+      if (!current) return;
+      current.note = text.value;
+      save(item.id, { delay: 700 });
+    };
+    text.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) text.blur(); };
+    const del = button('btn round delete', '', () => removeEntry(item.id));
+    del.append(icon('trash'));
+    del.setAttribute('aria-label', t('remove'));
+    row.append(text, el('small', '', `${d.getMonth() + 1}/${d.getDate()} ${hhmm(item.t)}`), del);
+    return row;
+  }));
+}
+
+function addMemo(e) {
+  e.preventDefault();
+  const note = $('memoInput').value.trim();
+  if (!note) return;
+  const item = { id: newId(), t: Date.now(), type: 'memo', note, startTime: null };
+  times.push(item);
+  $('memoInput').value = '';
+  save(item.id);
+  render();
+}
+
+function setMemoOpen(open) {
+  $('memoPanel').hidden = !open;
+  $('memoBtn').setAttribute('aria-expanded', open);
+  if (open) $('memoInput').focus();
+}
+
+// 篩選鈕兼今日統計
+function renderFilters() {
+  const today = dayKey(Date.now());
+  const todays = records().filter(e => dayKey(e.t) === today);
+  const chips = ['all', ...TYPE_KEYS].map(type => {
+    const count = type === 'all' ? todays.length : todays.filter(e => e.type === type).length;
+    const chip = button(`chip ${type}`, '', () => { filter = type; render(); });
+    chip.append(icon(type), el('span', '', t(type)));
+    chip.setAttribute('aria-pressed', filter === type);
+    chip.title = t('todayCount', count);
+    chip.append(el('b', '', count));
+    return chip;
+  });
+  $('filters').replaceChildren(...chips);
+}
+
+function renderLog() {
+  const visible = filter === 'all' ? records() : records().filter(e => e.type === filter);
+  const groups = groupByDay(visible);
+
+  if (!groups.length) {
+    $('log').replaceChildren(el('p', 'empty',
+      t(records().length ? 'emptyType' : 'empty')));
+    return;
+  }
+
+  $('log').replaceChildren(...groups.map(([key, items]) => {
+    const section = el('section', 'day');
+    const open = openDays.get(key) ?? (key === dayKey(Date.now()) || filter !== 'all');
+
+    const head = el('div', 'day-head');
+    const toggle = button('day-toggle', `${open ? '▾' : '▸'} ${dayTitle(key)}`, () => {
+      openDays.set(key, !open);
+      render();
+    });
+    toggle.setAttribute('aria-expanded', open);
+    toggle.append(el('small', '', t('count', items.length)));
+    head.append(
+      toggle
+    );
+    section.append(head);
+
+    if (open) section.append(...items.map(entryRow));
+    return section;
+  }));
+}
+
+function entryRow(item) {
+  const row = el('article', `entry ${item.type}${item.startTime ? ' active' : ''}`);
+
+  const badge = button(`badge ${kindOf(item)}`, '', () => openEdit(item.id));
+  badge.append(icon(kindOf(item)));
+  badge.setAttribute('aria-label', t('changeType'));
+  badge.title = t('changeType');
+
+  const time = button('time', hhmm(item.t), () => openEdit(item.id));
+  time.title = t('editEntry');
+  const tag = button('tag', `${typeName(item.type)} ▾`, () => openEdit(item.id));
+  const meta = el('div', 'meta');
+  meta.append(time, tag);
+
+  const note = el('input', 'note');
+  note.type = 'text';
+  note.placeholder = t('note');
+  note.setAttribute('aria-label', t('note'));
+  note.value = item.note;
+  note.dataset.id = item.id;
+  note.oninput = () => {
+    const current = find(item.id);
+    if (!current) return;
+    current.note = note.value;
+    save(item.id, { delay: 700 });
+  };
+  note.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) note.blur(); };
+
+  const timer = button(`btn round ${item.startTime ? 'stop' : 'start'}`, '', () => toggleTimer(item.id));
+  timer.append(icon(item.startTime ? 'stop' : 'play'));
+  timer.setAttribute('aria-label', t(item.startTime ? 'stop' : 'start'));
+  timer.title = timer.getAttribute('aria-label');
+
+  const del = button('btn round delete', '', () => removeEntry(item.id));
+  del.append(icon('trash'));
+  del.setAttribute('aria-label', t('remove'));
+  del.title = t('remove');
+
+  row.append(badge, meta, note, timer, del);
+  if (item.startTime) row.append(timerSpan(item));
+  else if (item.dur) row.append(el('span', 'timer total', `${t('timed')} ${duration(item.dur)}`));
+  return row;
+}
+
+function renderSync() {
+  const waiting = Object.keys(pending).length;
+  let text = t('local');
+  let state = 'local';
+  if (remoteRef) {
+    if (syncError) [text, state] = [t('syncFailed'), 'error'];
+    else if (!navigator.onLine) [text, state] = [t('offline', waiting), 'busy'];
+    else if (!synced || waiting) [text, state] = [t('syncing'), 'busy'];
+    else [text, state] = [t('synced'), 'ok'];
+  }
+  $('syncBtn').textContent = text;
+  $('syncBtn').dataset.state = state;
+}
+
+// ============================================================
+// 提示列（取代彈窗）
+// ============================================================
+
+let toastTimer = null;
+
+function toast(message, actions = []) {
+  const box = $('toast');
+  box.replaceChildren(
+    el('span', '', message),
+    ...actions.map(([label, run]) => button('toast-action', label, () => { box.hidden = true; run(); }))
+  );
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 6000);
+}
+
+// ============================================================
+// 編輯時間／類型（忘記打卡時可補正）
+// ============================================================
+
+let editingId = null;
+
+// 可選的類型：通勤分成出門／返家
+const CHOICES = ['leave', 'home', 'work', 'shopping', 'event'];
+
+function kindOf(item) {
+  if (item.type !== 'commute') return item.type;
+  return ['leave', 'home'].find(k => [TEXT['zh-Hant'][k], TEXT.en[k]].some(w => item.note.startsWith(w))) || 'commute';
+}
+
+// 去掉通勤自動填的「出門／返家」，使用者自己打的字保留
+function stripTrip(note) {
+  const words = [TEXT['zh-Hant'].leave, TEXT['zh-Hant'].home, TEXT.en.leave, TEXT.en.home];
+  return note.replace(new RegExp(`^(${words.join('|')})( \\| |$)`), '');
+}
+
+// 換類型時，一併換掉「出門／返家」
+function retype(item, choice) {
+  const rest = item.type === 'commute' ? stripTrip(item.note) : item.note;
+  const isTrip = choice === 'leave' || choice === 'home';
+  item.type = isTrip ? 'commute' : choice;
+  item.note = isTrip ? [t(choice), rest].filter(Boolean).join(' | ') : rest;
+}
+
+function openEdit(id) {
+  const item = find(id);
+  if (!item) return;
+  editingId = id;
+  $('editTime').value = `${dayKey(item.t)}T${hhmm(item.t)}`;
+  $('editTypes').replaceChildren(...CHOICES.map(choice => {
+    const trip = choice === 'leave' || choice === 'home';
+    const btn = button(`type-choice ${trip ? 'commute ' : ''}${choice}`, '', () => {
+      if (!$('editForm').reportValidity()) return;
+      saveEdit(choice);
+      $('editDialog').close();
+    });
+    btn.append(icon(choice), el('span', '', t(choice)));
+    btn.setAttribute('aria-pressed', choice === kindOf(item));
+    return btn;
+  }));
+  $('editDialog').showModal();
+}
+
+function saveEdit(choice) {
+  const item = find(editingId);
+  if (!item) return;
+  const before = { t: item.t, type: item.type, note: item.note };
+  const value = $('editTime').value;
+  // 時間沒改就保留原本的秒數
+  if (value !== `${dayKey(item.t)}T${hhmm(item.t)}`) item.t = new Date(value).getTime();
+  if (choice && choice !== kindOf(item)) retype(item, choice);
+  if (item.t === before.t && item.type === before.type && item.note === before.note) return;
+  openDays.set(dayKey(item.t), true);
+  if (filter !== 'all') filter = item.type;
+  save(item.id);
+  render();
+  toast(`${t('changed')} ${typeName(item.type)} ${hhmm(item.t)}`, [[t('undo'), () => {
+    const current = find(item.id);
+    if (!current) return;
+    Object.assign(current, before);
+    save(item.id);
+    render();
+  }]]);
+}
+
+// ============================================================
+// 登入
+// ============================================================
+
+function openLogin() {
+  if (!fbReady) return toast(t('noFirebase'));
+  $('loginError').textContent = '';
+  $('loginDialog').showModal();
+}
+
+async function doLogin(e) {
+  e.preventDefault();
+  const submit = e.target.querySelector('[type="submit"]');
+  submit.disabled = true;
+  $('loginError').textContent = '';
+  try {
+    await auth.signInWithEmailAndPassword($('loginEmail').value.trim(), $('loginPass').value);
+    e.target.reset();
+    $('loginDialog').close();
+  } catch (err) {
+    $('loginError').textContent = t('loginFailed') + err.message;
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+function onAuth(user) {
+  const allowed = !!user && ALLOWED_EMAILS.has((user.email || '').trim().toLowerCase());
+  if (user && !allowed) {
+    toast(t('denied') + (user.email || t('unknown')));
+    auth.signOut();
+  }
+  if (allowed) connect(user.uid);
+  else disconnect();
+  $('loginBtn').hidden = allowed;
+  $('logoutBtn').hidden = !allowed;
+  renderSync();
+}
+
+// ============================================================
+// 初始化
+// ============================================================
+
+function tick() {
+  const now = new Date();
+  $('clock').textContent = `${now.getMonth() + 1}/${now.getDate()} ${t('weekday', now.getDay())} ${hhmm(now)}`;
+  renderStats();
+  document.querySelectorAll('.timer[data-start]').forEach(node => {
+    node.textContent = duration(Date.now() - Number(node.dataset.start));
+  });
+}
+
+function setMenu(open) {
+  $('menu').hidden = !open;
+  $('menuBtn').setAttribute('aria-expanded', open);
+}
+
+function init() {
+  document.querySelectorAll('[data-icon]').forEach(node => node.replaceWith(icon(node.dataset.icon)));
+  applyLang();
+  $('themeBtn').onclick = () => {
+    theme = theme === 'light' ? 'dark' : 'light';
+    localStorage.setItem('daKaTheme', theme);
+    applyTheme();
+  };
+  $('langBtn').onclick = () => {
+    lang = lang === 'en' ? 'zh-Hant' : 'en';
+    localStorage.setItem('daKaLang', lang);
+    $('toast').hidden = true;
+    applyLang();
+    render();
+    tick();
+  };
+
+  $('punchbar').addEventListener('click', e => {
+    const btn = e.target.closest('.punch');
+    if (btn) addEntry(btn.dataset.type, btn.dataset.note ? t(btn.dataset.note) : '');
+  });
+
+  $('memoBtn').onclick = () => setMemoOpen($('memoPanel').hidden);
+  $('memoForm').addEventListener('submit', addMemo);
+  $('memoPanel').addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.isComposing) return;
+    setMemoOpen(false);
+    $('memoBtn').focus();
+  });
+  $('menuBtn').onclick = () => setMenu($('menu').hidden);
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#menuBtn')) setMenu(false);
+  });
+  $('exportBtn').onclick = () => $('exportDialog').showModal();
+  document.querySelectorAll('[data-range]').forEach(btn => {
+    btn.onclick = () => exportCsv(btn.dataset.range);
+  });
+  $('clearBtn').onclick = () => records().length ? clearAll() : toast(t('nothing'));
+  $('loginBtn').onclick = openLogin;
+  $('logoutBtn').onclick = () => auth.signOut();
+  $('syncBtn').onclick = () => { if (!remoteRef) openLogin(); };
+  $('loginForm').addEventListener('submit', doLogin);
+  $('editForm').addEventListener('submit', () => saveEdit());
+  document.querySelectorAll('[data-close]').forEach(btn => {
+    btn.onclick = () => btn.closest('dialog').close();
+  });
+
+  document.addEventListener('compositionstart', () => { composing = true; });
+  document.addEventListener('compositionend', () => {
+    composing = false;
+    if (renderQueued) {
+      renderQueued = false;
+      setTimeout(render); // 等輸入框的 input 事件先寫入
+    }
+  });
+
+  // 桌機快捷鍵 1–5
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.target.closest('input, select, textarea, dialog')) return;
+    document.querySelectorAll('.punch')[Number(e.key) - 1]?.click();
+  });
+
+  window.addEventListener('online', renderSync);
+  window.addEventListener('offline', renderSync);
+  // 另一個分頁改了資料
+  window.addEventListener('storage', e => {
+    if (e.key !== CACHE_KEY && e.key !== PENDING_KEY) return;
+    times = load(CACHE_KEY, []).map(normalize);
+    pending = load(PENDING_KEY, {});
+    render();
+  });
 
   render();
-  rehydrateTimers();
-  updateNow();
+  tick();
+  setInterval(tick, 1000);
+  if (auth) auth.onAuthStateChanged(onAuth);
 
-  // 修正：先清空舊的 Interval 避免時鐘疊加變快
-  if (clockIntervalId) clearInterval(clockIntervalId);
-  clockIntervalId = setInterval(updateNow, 1000);
-}
-
-function handleAuthStateChange(user) {
-  const loginView = document.getElementById('loginView');
-  if (user && isAuthorizedUser(user)) {
-    userId = user.uid;
-    localStorage.setItem('daKaUserId', userId);
-    if (userIdLabel) userIdLabel.textContent = userId;
-    const btnL = document.getElementById('btnLogin');
-    const btnOut = document.getElementById('btnLogout');
-    if (btnL) btnL.style.display = 'none';
-    if (btnOut) btnOut.style.display = '';
-    setSyncState('SYNCING', new Date().toLocaleTimeString('zh-Hant'));
-    setupFirebaseListener();
-    // 登入成功後隱藏登入畫面
-    if (loginView) loginView.classList.add('hidden');
-    if (!initAfterAuthCalled) initAfterAuth();
-  } else {
-    cleanupFirebaseListener();
-    userId = null;
-    localStorage.removeItem('daKaUserId');
-    if (userIdLabel) userIdLabel.textContent = '—';
-    const btnL = document.getElementById('btnLogin');
-    const btnOut = document.getElementById('btnLogout');
-    if (btnL) btnL.style.display = '';
-    if (btnOut) btnOut.style.display = 'none';
-    if (user) {
-      alert('未授權的帳號拒絕存取：' + (user.email || '未知'));
-      auth.signOut();
-    }
-    setSyncState('OFFLINE', lastSyncAt || '');
-    if (!initAfterAuthCalled) initAfterAuth();
-    // 登出後不強制顯示登入畫面，保持應用程式可用
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(err => console.error('離線支援啟用失敗:', err));
   }
 }
 
-function setupFirebaseListeners() {
-  if (!auth) {
-    setSyncState('OFFLINE', '離線模式（無 Firebase SDK）');
-    if (!initAfterAuthCalled) initAfterAuth();
-    // 無 Firebase 時仍顯示應用程式，不強制登入
-    return;
-  }
-  auth.onAuthStateChanged(handleAuthStateChange);
-}
-
-async function doLogin() {
-  if (!fbReady) {
-    alert('Firebase SDK 無法載入');
-    return;
-  }
-
-  const email = document.getElementById('loginEmail').value.trim();
-  const pass = document.getElementById('loginPass').value;
-
-  if (!email || !pass) {
-    alert('請輸入 Email 和密碼');
-    return;
-  }
-
-  try {
-    await auth.signInWithEmailAndPassword(email, pass);
-    const loginView = document.getElementById('loginView');
-    if (loginView) loginView.classList.add('hidden');
-    document.getElementById('loginEmail').value = '';
-    document.getElementById('loginPass').value = '';
-  } catch (err) {
-    alert('登入失敗：' + err.message);
-  }
-}
-
-// ============================================================
-// 主初始化（DOMContentLoaded 後執行）
-// ============================================================
-
-document.addEventListener('DOMContentLoaded', () => {
-  const appContainer = document.getElementById('appContainer');
-  const loginView = document.getElementById('loginView');
-
-  // 預設顯示主應用程式（離線模式可用），登入畫面預設隱藏
-  if (loginView) {
-    loginView.classList.add('hidden');
-  }
-  if (appContainer) {
-    appContainer.style.display = 'block';
-  }
-
-  setupFirebaseListeners();
-
-  const btnLogin = document.getElementById('btnLogin');
-  const btnLogout = document.getElementById('btnLogout');
-  const loginForm = document.getElementById('loginForm');
-  const loginPass = document.getElementById('loginPass');
-
-  if (btnLogin) {
-    btnLogin.addEventListener('click', () => {
-      if (!fbReady) { alert('Firebase SDK 無法載入'); return; }
-      if (loginView) {
-        loginView.classList.remove('hidden');
-      }
-      setTimeout(() => {
-        const emailInput = document.getElementById('loginEmail');
-        if (emailInput) emailInput.focus();
-      }, 100);
-    });
-  }
-
-  if (loginForm) {
-    loginForm.addEventListener('submit', e => { e.preventDefault(); doLogin(); });
-  }
-
-  if (btnLogout) {
-    btnLogout.addEventListener('click', () => { if (fbReady) auth.signOut(); });
-  }
-
-  if (loginPass) {
-    loginPass.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-  }
-});
+init();
