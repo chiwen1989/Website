@@ -1,4 +1,4 @@
-# TimeClock 打卡記錄工具 v1.4.0
+# TimeClock 打卡記錄工具 v1.6.0
 
 ## 概述
 
@@ -7,7 +7,7 @@ TimeClock 是一個輕量級時間記錄工具，用於記錄通勤、工作、�
 ## 設計理念
 
 - **本地優先**：所有資料先寫入 localStorage，離線仍可正常使用
-- **單一檔案**：整個應用僅兩個檔案（HTML + JS），部署零配置（另含 output.css、sw.js）
+- **檔案精簡**：index.html、app.js、output.css、sw.js，部署零配置
 - **離線開啟**：線上開過一次後，沒有網路也能開啟頁面打卡（`sw.js`）。升級 Firebase 版本時，`index.html` 和 `sw.js` 的版本號要一起改
 - **最小依賴**：僅使用 Firebase compat SDK，無框架無構建流程
 - **計時持久化**：頁面關閉後重新打開，進行中的計時器自動恢復
@@ -25,7 +25,7 @@ TimeClock 是一個輕量級時間記錄工具，用於記錄通勤、工作、�
 | 匯出 | 「更多」→「匯出 CSV」，可選本週、本月、上月、全部，附時數合計 |
 | 修改記錄 | 點圖示一下即可更換類型（打錯卡時）；點時間可改時間（忘記打卡時） |
 | 篩選與今日統計 | 依類型篩選，按鈕上顯示今天筆數 |
-| 深淺色／語言 | 「更多」選單切換；預設深色、繁體中文 |
+| 深淺色／語言 | 頂列按鈕切換；預設深色、繁體中文 |
 | 同步 | 登入後逐筆寫入 Firebase；離線或未登入時的變更會在連上後補傳 |
 
 ## 使用方式
@@ -38,16 +38,19 @@ TimeClock 是一個輕量級時間記錄工具，用於記錄通勤、工作、�
 
 | 狀態 | 說明 |
 |------|------|
-| OFFLINE | 離線模式，資料僅存於本機 |
-| SYNCING | 正在同步中 |
-| SYNCED | 已同步至 Firebase |
+| 本機・未登入 | 資料僅存於本機 |
+| 離線・N 筆待上傳 | 沒有網路，連上後補傳 |
+| 同步中… | 正在同步 |
+| 已同步 | 已同步至 Firebase |
+| 同步失敗 | 讀寫雲端時發生錯誤 |
 
 ## 技術細節
 
 ### 資料與同步
 
 - 記錄存於 localStorage `daKaLocalTimes`，雲端路徑 `users/{uid}/times/{id}`
-- 尚未上傳的變更記在 localStorage `daKaPending`，同步時本機的待上傳變更優先
+- 尚未上傳的變更記在 localStorage `daKaPending`；與雲端衝突時，較晚修改（`m`）的勝出
+- 通勤方向存在 `trip`（`leave`／`home`），與備註文字無關
 - `startTime` 有值代表正在計時，`dur` 是累計毫秒
 
 ### 相容性
@@ -57,6 +60,10 @@ TimeClock 是一個輕量級時間記錄工具，用於記錄通勤、工作、�
 - 移動端支援（響應式設計）
 
 ## 版本歷史
+
+### v1.6.0
+- 修正：改通勤備註不再影響外出時數；備註文字不再被算成工時；離線的舊修改不再蓋掉較新的資料
+- 移除 Tailwind 建置設定等多餘檔案
 
 ### v1.5.0
 - 新增離線支援：沒有網路也能開啟頁面打卡
@@ -118,12 +125,6 @@ print('✓ app.js 編碼與 PUA 檢查通過')
 "
 ```
 
-### 3. 元素引用檢查
-```bash
-# 確保所有 getElementById 的元素引用正確
-grep -n "getElementById" app.js | grep -v "null\|undefined"
-```
-
 ## 部署
 
 ### 手動部署
@@ -134,12 +135,6 @@ copy "C:\Users\chiwe\Downloads\TimeClock\index.html" "C:\Users\chiwe\Documents\G
 copy "C:\Users\chiwe\Downloads\TimeClock\output.css" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\output.css"
 copy "C:\Users\chiwe\Downloads\TimeClock\README.md" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\README.md"
 copy "C:\Users\chiwe\Downloads\TimeClock\sw.js" "C:\Users\chiwe\Documents\GitHub\Website\TimeClock\sw.js"
-```
-
-### 編譯 CSS
-```bash
-cd C:\Users\chiwe\Downloads\TimeClock
-npm run build:css
 ```
 
 ## 授權

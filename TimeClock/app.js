@@ -1,4 +1,3 @@
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
   apiKey: "AIzaSyBWpY0HKWmHhZLpgbfX4aja9jMu7kQ24Oo",
   authDomain: "chiwen1989-1.firebaseapp.com",
@@ -6,15 +5,14 @@ const firebaseConfig = {
   projectId: "chiwen1989-1",
   storageBucket: "chiwen1989-1.firebasestorage.app",
   messagingSenderId: "418637060347",
-  appId: "1:418637060347:web:c4369195ba68a11f65385e",
-  measurementId: "G-EYTFGZLLH3"
+  appId: "1:418637060347:web:c4369195ba68a11f65385e"
 };
 const fbReady = typeof firebase !== 'undefined';
 if (fbReady) firebase.initializeApp(firebaseConfig);
 const auth = fbReady ? firebase.auth() : null;
 const ALLOWED_EMAILS = new Set(['chiwen1989@gmail.com']);
 const CACHE_KEY = 'daKaLocalTimes';
-const PENDING_KEY = 'daKaPending'; // 尚未上傳的變更 { id: 'set' | 'del' }
+const PENDING_KEY = 'daKaPending'; // 尚未上傳的變更 { id: 'set' | 刪除時間 }
 
 const TYPE_KEYS = ['commute', 'work', 'shopping', 'event'];
 
@@ -129,9 +127,10 @@ const $ = id => document.getElementById(id);
 
 let times = load(CACHE_KEY, []).map(normalize);
 // 舊版沒有 pending 紀錄：把本機資料全部視為待上傳（沿用「本機優先」的合併方式）
-let pending = load(PENDING_KEY, null) || Object.fromEntries(times.map(t => [t.id, 'set']));
+let pending = load(PENDING_KEY, null) || Object.fromEntries(times.map(e => [e.id, 'set']));
 let remoteRef = null;
-let synced = false;       // 收到雲端第一份資料後才可以寫入
+let connectedRef = null;
+let synced = false;       // 連線中且收到雲端最新資料後才可以寫入
 let syncError = false;
 let filter = 'all';
 const openDays = new Map(); // 日期 -> 是否展開
@@ -145,19 +144,37 @@ function load(key, fallback) {
 }
 
 function normalize(item) {
+  const type = item.type || 'work';
+  const note = item.note || '';
   return {
     id: item.id || newId(),
     t: Number(item.t) || Date.now(),
-    type: item.type || 'work',
-    note: item.note || '',
+    type,
+    note,
+    // 舊記錄沒有 trip、dur，只在這裡從備註讀一次
+    trip: type === 'commute' ? item.trip || tripFromNote(note) : null,
     startTime: item.startTime ? Number(item.startTime) : null,
-    dur: item.dur != null ? Number(item.dur) : null
+    dur: item.dur != null ? Number(item.dur) : durFromNote(note),
+    m: Number(item.m) || 0 // 最後修改時間
   };
+}
+
+function tripFromNote(note) {
+  return ['leave', 'home'].find(k => [TEXT['zh-Hant'][k], TEXT.en[k]].some(w => note.startsWith(w))) || null;
+}
+
+// 舊版把計時時長寫在備註裡
+function durFromNote(note) {
+  let total = 0;
+  for (const [, h, m, s] of note.matchAll(/(?:計時|Timed) (\d+):(\d\d):(\d\d)/g)) {
+    total += (h * 3600 + m * 60 + Number(s)) * 1000;
+  }
+  return total;
 }
 
 // 寫到雲端的欄位
 const payload = item => item
-  ? { t: item.t, type: item.type, note: item.note, startTime: item.startTime, dur: item.dur ?? null }
+  ? { t: item.t, type: item.type, note: item.note, trip: item.trip, startTime: item.startTime, dur: item.dur, m: item.m }
   : null;
 
 function newId() {
@@ -169,7 +186,7 @@ function persist() {
   localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
 }
 
-const find = id => times.find(t => t.id === id);
+const find = id => times.find(e => e.id === id);
 
 // 備忘錄和打卡記錄存在同一份資料（type: 'memo'），沿用同一套同步與離線處理
 const records = () => times.filter(e => e.type !== 'memo');
@@ -180,7 +197,9 @@ const memos = () => times.filter(e => e.type === 'memo').sort((a, b) => b.t - a.
 // ============================================================
 
 function save(id, { delay = 0 } = {}) {
-  pending[id] = find(id) ? 'set' : 'del';
+  const item = find(id);
+  if (item) item.m = Date.now();
+  pending[id] = item ? 'set' : Date.now();
   persist();
   clearTimeout(noteTimers[id]);
   if (delay) noteTimers[id] = setTimeout(() => upload(id), delay);
@@ -188,7 +207,7 @@ function save(id, { delay = 0 } = {}) {
 }
 
 function upload(id) {
-  if (!remoteRef || !synced || !pending[id]) return;
+  if (!synced || !navigator.onLine || !pending[id]) return;
   const item = find(id);
   const data = payload(item);
   const sent = JSON.stringify(data);
@@ -211,20 +230,35 @@ function upload(id) {
 
 function applyRemote(data) {
   const merged = new Map(Object.entries(data || {}).map(([id, item]) => [id, normalize({ ...item, id })]));
-  // 尚未上傳的本機變更優先
+  // 尚未上傳的本機變更與雲端比較，較晚修改的勝出
   for (const [id, op] of Object.entries(pending)) {
     const local = find(id);
-    if (op === 'del') merged.delete(id);
-    else if (local) merged.set(id, local);
+    const remoteTime = merged.get(id)?.m || 0;
+    if (op !== 'set') {
+      // 舊版存的是 'del'，沒有時間，視為刪除勝出
+      if (remoteTime > (op === 'del' ? Infinity : op)) delete pending[id];
+      else merged.delete(id);
+    } else if (local && local.m >= remoteTime) merged.set(id, local);
     else delete pending[id];
   }
   times = [...merged.values()];
   persist();
 }
 
+// 斷線時停止監聽與寫入；重新連上後先取得雲端最新資料，再補傳
 function connect(uid) {
   disconnect();
   remoteRef = firebase.database().ref(`users/${uid}/times`);
+  connectedRef = firebase.database().ref('.info/connected');
+  connectedRef.on('value', snapshot => {
+    if (snapshot.val()) listen();
+    else pause();
+  });
+}
+
+function listen() {
+  if (!remoteRef) return;
+  remoteRef.off('value');
   remoteRef.on('value', snapshot => {
     applyRemote(snapshot.val());
     syncError = false;
@@ -240,8 +274,16 @@ function connect(uid) {
   });
 }
 
-function disconnect() {
+function pause() {
   if (remoteRef) remoteRef.off('value');
+  synced = false;
+  renderSync();
+}
+
+function disconnect() {
+  if (connectedRef) connectedRef.off('value');
+  if (remoteRef) remoteRef.off('value');
+  connectedRef = null;
   remoteRef = null;
   synced = false;
   syncError = false;
@@ -251,8 +293,9 @@ function disconnect() {
 // 記錄操作
 // ============================================================
 
-function addEntry(type, note = '') {
-  const item = { id: newId(), t: Date.now(), type, note, startTime: null };
+function addEntry(type, trip = null) {
+  const note = trip ? t(trip) : '';
+  const item = normalize({ type, note, trip });
   times.push(item);
   openDays.set(dayKey(item.t), true);
   if (filter !== 'all' && filter !== type) filter = 'all';
@@ -273,7 +316,7 @@ function addEntry(type, note = '') {
 function removeEntry(id, undoable = true) {
   const item = find(id);
   if (!item) return;
-  times = times.filter(t => t.id !== id);
+  times = times.filter(e => e.id !== id);
   save(id);
   render();
   if (!undoable) return toast(t('undone'));
@@ -288,13 +331,13 @@ function clearAll() {
   if (!confirm(t('confirmClear', records().length, !!remoteRef))) return;
   const removed = records();
   times = memos();
-  if (remoteRef) removed.forEach(t => save(t.id));
+  if (remoteRef) removed.forEach(e => save(e.id));
   else removed.forEach(e => delete pending[e.id]);
   persist();
   render();
   toast(t('cleared', removed.length), [[t('undo'), () => {
     times = times.concat(removed);
-    removed.forEach(t => save(t.id));
+    removed.forEach(e => save(e.id));
     render();
   }]]);
 }
@@ -303,7 +346,7 @@ function toggleTimer(id) {
   const item = find(id);
   if (!item) return;
   if (item.startTime) {
-    item.dur = timedMs(item) + (Date.now() - item.startTime);
+    item.dur += Date.now() - item.startTime;
     item.startTime = null;
   } else {
     item.startTime = Date.now();
@@ -359,22 +402,12 @@ function dayTitle(key) {
 // 時數統計
 // ============================================================
 
-// 已結束的計時總和；舊版把時長寫在備註裡，沒有 dur 時從備註讀
-function timedMs(item) {
-  if (item.dur != null) return item.dur;
-  let total = 0;
-  for (const [, h, m, s] of item.note.matchAll(/(?:計時|Timed) (\d+):(\d\d):(\d\d)/g)) {
-    total += (h * 3600 + m * 60 + Number(s)) * 1000;
-  }
-  return total;
-}
-
 // 工作時數＝工作記錄的計時（含進行中），依打卡日期歸屬
 function workByDay(now) {
   const days = {};
   records().filter(e => e.type === 'work').forEach(e => {
     const key = dayKey(e.t);
-    days[key] = (days[key] || 0) + timedMs(e) + (e.startTime ? now - e.startTime : 0);
+    days[key] = (days[key] || 0) + e.dur + (e.startTime ? now - e.startTime : 0);
   });
   return days;
 }
@@ -457,7 +490,7 @@ function buildCsv(inRange) {
   const rows = [['date', 'weekdayName', 'time', 'type', 'note', 'timed'].map(k => t(k))];
   for (const e of entries) {
     const kind = kindOf(e);
-    const spent = timedMs(e) + (e.startTime ? now - e.startTime : 0);
+    const spent = e.dur + (e.startTime ? now - e.startTime : 0);
     rows.push([
       dayKey(e.t),
       t('weekday', new Date(e.t).getDay()),
@@ -545,7 +578,7 @@ function render() {
 }
 
 function renderRunning() {
-  $('running').replaceChildren(...times.filter(t => t.startTime).map(item => {
+  $('running').replaceChildren(...times.filter(e => e.startTime).map(item => {
     const card = el('div', `running-card ${item.type} ${kindOf(item)}`);
     const info = el('div', 'running-info');
     info.append(
@@ -606,7 +639,7 @@ function addMemo(e) {
   e.preventDefault();
   const note = $('memoInput').value.trim();
   if (!note) return;
-  const item = { id: newId(), t: Date.now(), type: 'memo', note, startTime: null };
+  const item = normalize({ type: 'memo', note });
   times.push(item);
   $('memoInput').value = '';
   save(item.id);
@@ -751,8 +784,7 @@ let editingId = null;
 const CHOICES = ['leave', 'home', 'work', 'shopping', 'event'];
 
 function kindOf(item) {
-  if (item.type !== 'commute') return item.type;
-  return ['leave', 'home'].find(k => [TEXT['zh-Hant'][k], TEXT.en[k]].some(w => item.note.startsWith(w))) || 'commute';
+  return item.type === 'commute' ? item.trip || 'commute' : item.type;
 }
 
 // 去掉通勤自動填的「出門／返家」，使用者自己打的字保留
@@ -766,6 +798,7 @@ function retype(item, choice) {
   const rest = item.type === 'commute' ? stripTrip(item.note) : item.note;
   const isTrip = choice === 'leave' || choice === 'home';
   item.type = isTrip ? 'commute' : choice;
+  item.trip = isTrip ? choice : null;
   item.note = isTrip ? [t(choice), rest].filter(Boolean).join(' | ') : rest;
 }
 
@@ -791,12 +824,12 @@ function openEdit(id) {
 function saveEdit(choice) {
   const item = find(editingId);
   if (!item) return;
-  const before = { t: item.t, type: item.type, note: item.note };
+  const before = { t: item.t, type: item.type, note: item.note, trip: item.trip };
   const value = $('editTime').value;
   // 時間沒改就保留原本的秒數
   if (value !== `${dayKey(item.t)}T${hhmm(item.t)}`) item.t = new Date(value).getTime();
   if (choice && choice !== kindOf(item)) retype(item, choice);
-  if (item.t === before.t && item.type === before.type && item.note === before.note) return;
+  if (Object.keys(before).every(key => item[key] === before[key])) return;
   openDays.set(dayKey(item.t), true);
   if (filter !== 'all') filter = item.type;
   save(item.id);
@@ -886,7 +919,7 @@ function init() {
 
   $('punchbar').addEventListener('click', e => {
     const btn = e.target.closest('.punch');
-    if (btn) addEntry(btn.dataset.type, btn.dataset.note ? t(btn.dataset.note) : '');
+    if (btn) addEntry(btn.dataset.type, btn.dataset.note);
   });
 
   $('memoBtn').onclick = () => setMemoOpen($('memoPanel').hidden);
@@ -930,8 +963,15 @@ function init() {
     document.querySelectorAll('.punch')[Number(e.key) - 1]?.click();
   });
 
-  window.addEventListener('online', renderSync);
-  window.addEventListener('offline', renderSync);
+  // 瀏覽器比 Firebase 更早知道斷網；恢復時強制重新連線
+  window.addEventListener('offline', pause);
+  window.addEventListener('online', () => {
+    if (remoteRef) {
+      firebase.database().goOffline();
+      firebase.database().goOnline();
+    }
+    renderSync();
+  });
   // 另一個分頁改了資料
   window.addEventListener('storage', e => {
     if (e.key !== CACHE_KEY && e.key !== PENDING_KEY) return;

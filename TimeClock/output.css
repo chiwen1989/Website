@@ -38,7 +38,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-button, input, select { font: inherit; color: inherit; }
+button, input { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; touch-action: manipulation; }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
@@ -144,7 +144,7 @@ button:disabled { opacity: .5; cursor: default; }
 .btn.delete:hover { color: var(--red); }
 .entry .timer { grid-column: 1 / -1; text-align: right; padding-right: 8px; font-size: 12px; font-weight: 700; color: var(--red); }
 
-input[type="text"], input[type="email"], input[type="password"], input[type="datetime-local"], select {
+input[type="text"], input[type="email"], input[type="password"], input[type="datetime-local"] {
   width: 100%;
   min-height: 40px;
   padding: 6px 10px;
@@ -158,7 +158,7 @@ input:focus, .entry .note:focus { border-color: var(--ink); outline: none; }
 
 /* iOS 輸入框小於 16px 會自動放大畫面 */
 @supports (-webkit-touch-callout: none) {
-  input, select, .entry .note { font-size: 16px !important; }
+  input, .entry .note { font-size: 16px !important; }
 }
 
 /* 底部打卡列 */
@@ -201,7 +201,7 @@ dialog form { display: grid; gap: 14px; }
 dialog h2 { font-size: 15px; }
 dialog p, dialog label { font-size: 12px; color: var(--muted); }
 dialog label { display: grid; gap: 4px; }
-dialog input, dialog select { color: var(--ink); }
+dialog input { color: var(--ink); }
 .error { color: var(--red) !important; }
 .error:empty { display: none; }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
