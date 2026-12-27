@@ -66,6 +66,11 @@
   <form method="dialog" id="editForm">
     <h2 data-i18n="editTitle">修改記錄</h2>
     <label><span data-i18n="time">時間</span><input type="datetime-local" id="editTime" required></label>
+    <div class="duration-fields">
+      <label><span data-i18n="durHours">計時（小時）</span><input type="number" id="editHours" min="0" step="1" inputmode="numeric" required></label>
+      <label><span data-i18n="durMinutes">計時（分鐘）</span><input type="number" id="editMinutes" min="0" max="59" step="1" inputmode="numeric" required></label>
+    </div>
+    <p id="editRunningHint" data-i18n="durStops" hidden>計時中：修改時長會停止計時</p>
     <p data-i18n="changeType">更換類型</p>
     <div class="type-choices" id="editTypes"></div>
     <div class="dialog-actions">

@@ -27,7 +27,7 @@ const TEXT = {
     leave: '出門', home: '返家',
     more: '更多', login: '登入同步', logout: '登出', clear: '清除全部',
     toLight: '淺色模式', toDark: '深色模式', otherLang: 'English',
-    editTitle: '修改記錄', time: '時間', type: '類型', cancel: '取消', save: '儲存',
+    editTitle: '修改記錄', durHours: '計時（小時）', durMinutes: '計時（分鐘）', durStops: '計時中：修改時長會停止計時', time: '時間', type: '類型', cancel: '取消', save: '儲存',
     loginHint: '登入後可在多個裝置間同步記錄', password: '密碼', signIn: '登入', loginFailed: '登入失敗：',
     running: '進行中的計時', filter: '依類型篩選', note: '備註', editEntry: '修改時間或類型',
     start: '計時', stop: '停止', remove: '刪除', counting: '計時中', timed: '計時',
@@ -45,7 +45,7 @@ const TEXT = {
     leave: 'Leave', home: 'Home',
     more: 'More', login: 'Sign in to sync', logout: 'Sign out', clear: 'Clear all',
     toLight: 'Light mode', toDark: 'Dark mode', otherLang: '繁體中文',
-    editTitle: 'Edit entry', time: 'Time', type: 'Type', cancel: 'Cancel', save: 'Save',
+    editTitle: 'Edit entry', durHours: 'Timed (hours)', durMinutes: 'Timed (minutes)', durStops: 'Timer running: changing the duration stops it', time: 'Time', type: 'Type', cancel: 'Cancel', save: 'Save',
     loginHint: 'Sign in to sync entries across devices', password: 'Password', signIn: 'Sign in', loginFailed: 'Sign-in failed: ',
     running: 'Running timers', filter: 'Filter by type', note: 'Note', editEntry: 'Edit time or type',
     start: 'Timer', stop: 'Stop', remove: 'Delete', counting: 'Timing', timed: 'Timed',
@@ -779,6 +779,7 @@ function toast(message, actions = []) {
 // ============================================================
 
 let editingId = null;
+let editingMinutes = 0; // 開啟視窗時的計時分鐘數，用來判斷有沒有改
 
 // 可選的類型：通勤分成出門／返家
 const CHOICES = ['leave', 'home', 'work', 'shopping', 'event'];
@@ -807,6 +808,10 @@ function openEdit(id) {
   if (!item) return;
   editingId = id;
   $('editTime').value = `${dayKey(item.t)}T${hhmm(item.t)}`;
+  editingMinutes = Math.floor((item.dur + (item.startTime ? Date.now() - item.startTime : 0)) / 60000);
+  $('editHours').value = Math.floor(editingMinutes / 60);
+  $('editMinutes').value = editingMinutes % 60;
+  $('editRunningHint').hidden = !item.startTime;
   $('editTypes').replaceChildren(...CHOICES.map(choice => {
     const trip = choice === 'leave' || choice === 'home';
     const btn = button(`type-choice ${trip ? 'commute ' : ''}${choice}`, '', () => {
@@ -824,11 +829,17 @@ function openEdit(id) {
 function saveEdit(choice) {
   const item = find(editingId);
   if (!item) return;
-  const before = { t: item.t, type: item.type, note: item.note, trip: item.trip };
+  const before = { t: item.t, type: item.type, note: item.note, trip: item.trip, dur: item.dur, startTime: item.startTime };
   const value = $('editTime').value;
   // 時間沒改就保留原本的秒數
   if (value !== `${dayKey(item.t)}T${hhmm(item.t)}`) item.t = new Date(value).getTime();
   if (choice && choice !== kindOf(item)) retype(item, choice);
+  // 時長沒改就保留秒數，計時中的也繼續跑
+  const minutes = Number($('editHours').value) * 60 + Number($('editMinutes').value);
+  if (minutes !== editingMinutes) {
+    item.dur = minutes * 60000;
+    item.startTime = null;
+  }
   if (Object.keys(before).every(key => item[key] === before[key])) return;
   openDays.set(dayKey(item.t), true);
   if (filter !== 'all') filter = item.type;
