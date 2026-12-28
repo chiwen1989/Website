@@ -22,7 +22,7 @@ const TYPE_KEYS = ['commute', 'work', 'shopping', 'event'];
 
 const TEXT = {
   'zh-Hant': {
-    appTitle: 'Da Ka - 打卡', exportCsv: '匯出 CSV', thisWeekRange: '本週', thisMonth: '本月', lastMonth: '上月', allTime: '全部', date: '日期', weekdayName: '星期', workTotal: '工作時數合計', outTotal: '外出時間合計', nothingExport: '這段期間沒有記錄', workHours: '今日工作', outHours: '今日外出', thisWeek: '本週', changeType: '更換類型', changed: '已修改', memo: '備忘', memoHint: '記點什麼…', add: '新增', memoEmpty: '還沒有備忘', weekday: i => '週' + '日一二三四五六'[i],
+    appTitle: 'Da Ka - 打卡', exportCsv: '匯出 CSV', thisWeekRange: '本週', thisMonth: '本月', lastMonth: '上月', allTime: '全部', date: '日期', weekdayName: '星期', workTotal: '工作時數合計', outTotal: '外出時間合計', nothingExport: '這段期間沒有記錄', workHours: '今日工作', outHours: '今日外出', thisWeek: '本週', changeType: '更換類型', changed: '已修改', memo: '備忘', memoHint: '記點什麼…', add: '新增', memoEmpty: '還沒有備忘', close: '關閉', markDone: '標為完成', markUndone: '標為未完成', reorder: '拖曳排序', weekday: i => '週' + '日一二三四五六'[i],
     commute: '通勤', work: '工作', shopping: '購物', event: '事件', unknown: '未知', all: '全部',
     leave: '出門', home: '返家',
     more: '更多', login: '登入同步', logout: '登出', clear: '清除全部',
@@ -40,7 +40,7 @@ const TEXT = {
     noFirebase: 'Firebase 無法載入，目前只能離線使用', denied: '未授權的帳號拒絕存取：'
   },
   en: {
-    appTitle: 'Da Ka', exportCsv: 'Export CSV', thisWeekRange: 'This week', thisMonth: 'This month', lastMonth: 'Last month', allTime: 'All', date: 'Date', weekdayName: 'Day', workTotal: 'Total work', outTotal: 'Total time out', nothingExport: 'No entries in this period', workHours: 'Work today', outHours: 'Out today', thisWeek: 'This week', changeType: 'Change type', changed: 'Changed', memo: 'Memo', memoHint: 'Jot something down…', add: 'Add', memoEmpty: 'No memos yet', weekday: i => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][i],
+    appTitle: 'Da Ka', exportCsv: 'Export CSV', thisWeekRange: 'This week', thisMonth: 'This month', lastMonth: 'Last month', allTime: 'All', date: 'Date', weekdayName: 'Day', workTotal: 'Total work', outTotal: 'Total time out', nothingExport: 'No entries in this period', workHours: 'Work today', outHours: 'Out today', thisWeek: 'This week', changeType: 'Change type', changed: 'Changed', memo: 'Memo', memoHint: 'Jot something down…', add: 'Add', memoEmpty: 'No memos yet', close: 'Close', markDone: 'Mark done', markUndone: 'Mark not done', reorder: 'Drag to reorder', weekday: i => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][i],
     commute: 'Commute', work: 'Work', shopping: 'Shop', event: 'Event', unknown: 'Other', all: 'All',
     leave: 'Leave', home: 'Home',
     more: 'More', login: 'Sign in to sync', logout: 'Sign out', clear: 'Clear all',
@@ -87,7 +87,10 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
   moon: '<path d="M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z"/>',
   memo: '<path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/>',
-  more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>'
+  more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  grip: '<path stroke-width="3" d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>'
 };
 
 function icon(name) {
@@ -137,6 +140,7 @@ const openDays = new Map(); // 日期 -> 是否展開
 const noteTimers = {};
 let composing = false;    // 中文輸入法組字中，不可重繪
 let renderQueued = false;
+let dragging = false;     // 拖曳排序中，不可重繪
 
 function load(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
@@ -155,7 +159,9 @@ function normalize(item) {
     trip: type === 'commute' ? item.trip || tripFromNote(note) : null,
     startTime: item.startTime ? Number(item.startTime) : null,
     dur: item.dur != null ? Number(item.dur) : durFromNote(note),
-    m: Number(item.m) || 0 // 最後修改時間
+    m: Number(item.m) || 0, // 最後修改時間
+    done: !!item.done,      // 備忘：已完成
+    order: Number(item.order) || Number(item.t) || Date.now() // 備忘排序，大的在上
   };
 }
 
@@ -174,7 +180,8 @@ function durFromNote(note) {
 
 // 寫到雲端的欄位
 const payload = item => item
-  ? { t: item.t, type: item.type, note: item.note, trip: item.trip, startTime: item.startTime, dur: item.dur, m: item.m }
+  ? { t: item.t, type: item.type, note: item.note, trip: item.trip, startTime: item.startTime, dur: item.dur, m: item.m,
+      done: item.done || null, order: item.type === 'memo' ? item.order : null }
   : null;
 
 function newId() {
@@ -190,7 +197,7 @@ const find = id => times.find(e => e.id === id);
 
 // 備忘錄和打卡記錄存在同一份資料（type: 'memo'），沿用同一套同步與離線處理
 const records = () => times.filter(e => e.type !== 'memo');
-const memos = () => times.filter(e => e.type === 'memo').sort((a, b) => b.t - a.t);
+const memos = () => times.filter(e => e.type === 'memo').sort((a, b) => a.done - b.done || b.order - a.order);
 
 // ============================================================
 // 同步（逐筆寫入，不會整包覆蓋其他裝置的資料）
@@ -553,7 +560,7 @@ function groupByDay(items) {
 }
 
 function render() {
-  if (composing) { renderQueued = true; return; }
+  if (composing || dragging) { renderQueued = true; return; }
 
   // 重繪後保留正在輸入的游標位置
   const active = document.activeElement;
@@ -606,33 +613,180 @@ function timerSpan(item) {
 
 function renderMemos() {
   const list = memos();
-  $('memoCount').textContent = list.length;
-  $('memoCount').hidden = !list.length;
+  const open = list.filter(e => !e.done).length; // 角標只算未完成
+  $('memoCount').textContent = open;
+  $('memoCount').hidden = !open;
   if (!list.length) {
     $('memoList').replaceChildren(el('p', 'memo-empty', t('memoEmpty')));
     return;
   }
-  $('memoList').replaceChildren(...list.map(item => {
-    const row = el('div', 'memo');
-    const d = new Date(item.t);
-    const text = el('input', 'note');
-    text.type = 'text';
-    text.value = item.note;
-    text.dataset.id = item.id;
-    text.setAttribute('aria-label', t('memo'));
-    text.oninput = () => {
-      const current = find(item.id);
-      if (!current) return;
-      current.note = text.value;
-      save(item.id, { delay: 700 });
-    };
-    text.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) text.blur(); };
-    const del = button('btn round delete', '', () => removeEntry(item.id));
-    del.append(icon('trash'));
-    del.setAttribute('aria-label', t('remove'));
-    row.append(text, el('small', '', `${d.getMonth() + 1}/${d.getDate()} ${hhmm(item.t)}`), del);
-    return row;
-  }));
+  $('memoList').replaceChildren(...list.map(memoRow));
+  growMemos();
+}
+
+function memoRow(item) {
+  const row = el('div', `memo${item.done ? ' done' : ''}`);
+  row.dataset.id = item.id;
+
+  const check = button('memo-check', '', () => toggleDone(item.id));
+  check.append(icon('check'));
+  check.setAttribute('aria-pressed', item.done);
+  check.setAttribute('aria-label', t(item.done ? 'markUndone' : 'markDone'));
+
+  const text = el('textarea', 'note');
+  text.rows = 1;
+  text.value = item.note;
+  text.dataset.id = item.id;
+  text.setAttribute('aria-label', t('memo'));
+  text.oninput = () => {
+    grow(text);
+    const current = find(item.id);
+    if (!current) return;
+    current.note = text.value;
+    save(item.id, { delay: 700 });
+  };
+  const body = el('div', 'memo-body');
+  // 多行輸入框顯示不出刪除線，完成的改用純文字（取消勾選即可再編輯）
+  body.append(item.done ? el('div', 'memo-text', item.note) : text, el('small', '', memoTime(item.t)));
+
+  const grip = button('memo-grip', '', null);
+  grip.append(icon('grip'));
+  grip.setAttribute('aria-label', t('reorder'));
+  grip.title = t('reorder');
+  grip.onpointerdown = e => { e.stopPropagation(); startDrag(e, row); };
+  row.onpointerdown = e => pressMemo(e, row);
+  row.oncontextmenu = e => { if (e.target !== document.activeElement) e.preventDefault(); }; // 長按不跳選單
+  grip.onkeydown = e => { // 鍵盤也能排序
+    const up = e.key === 'ArrowUp';
+    if (!up && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const other = up ? row.previousElementSibling : row.nextElementSibling;
+    if (!sameGroup(row, other)) return;
+    other[up ? 'before' : 'after'](row);
+    dropMemo(row);
+    document.querySelector(`.memo[data-id="${item.id}"] .memo-grip`)?.focus();
+  };
+
+  const del = button('btn round delete', '', () => removeEntry(item.id));
+  del.append(icon('trash'));
+  del.setAttribute('aria-label', t('remove'));
+
+  row.append(check, body, del, grip);
+  return row;
+}
+
+function memoTime(ms) {
+  const d = new Date(ms);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (dayKey(ms) === dayKey(Date.now())) return `${t('today')} ${hhmm(ms)}`;
+  if (dayKey(ms) === dayKey(yesterday)) return `${t('yesterday')} ${hhmm(ms)}`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+// 輸入框隨內容長高
+function grow(box) {
+  box.style.height = 'auto';
+  box.style.height = `${box.scrollHeight + 2}px`;
+}
+
+function growMemos() {
+  if (!$('memoPanel').hidden) document.querySelectorAll('#memoList textarea').forEach(grow);
+}
+
+function toggleDone(id) {
+  const item = find(id);
+  if (!item) return;
+  item.done = !item.done;
+  save(id);
+  render();
+}
+
+// 未完成和已完成各自排序
+const sameGroup = (a, b) => !!b && a.classList.contains('done') === b.classList.contains('done');
+
+let longPressed = false; // 這次觸控是否已變成長按拖曳
+
+// 長按卡片任一處開始拖曳；先移動代表要捲動或選字，取消長按
+function pressMemo(e, row) {
+  // 按鈕照常點擊；正在編輯的文字保留系統的長按選字
+  if (e.button > 0 || !e.isPrimary || e.target.closest('button') || e.target === document.activeElement) return;
+  const cancel = () => {
+    clearTimeout(timer);
+    window.removeEventListener('pointermove', moved);
+    window.removeEventListener('pointerup', cancel);
+    window.removeEventListener('pointercancel', cancel);
+  };
+  const moved = ev => { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > 8) cancel(); };
+  const timer = setTimeout(() => {
+    cancel();
+    if (!row.isConnected) return;
+    longPressed = true;
+    document.activeElement?.blur();
+    window.getSelection().removeAllRanges();
+    startDrag(e, row);
+  }, 400);
+  window.addEventListener('pointermove', moved);
+  window.addEventListener('pointerup', cancel);
+  window.addEventListener('pointercancel', cancel);
+}
+
+// 拖曳時移動其他列，被拖的那列留在原節點上
+function startDrag(e, row) {
+  if (dragging || e.button > 0) return; // 第二根手指不另開拖曳
+  e.preventDefault();
+  dragging = true;
+  row.classList.add('dragging');
+  const list = $('memoList');
+
+  const move = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    const box = list.getBoundingClientRect();
+    if (ev.clientY < box.top + 30) list.scrollTop -= 12;
+    if (ev.clientY > box.bottom - 30) list.scrollTop += 12;
+    const middle = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+    while (sameGroup(row, row.previousElementSibling) && ev.clientY < middle(row.previousElementSibling)) row.after(row.previousElementSibling);
+    while (sameGroup(row, row.nextElementSibling) && ev.clientY > middle(row.nextElementSibling)) row.before(row.nextElementSibling);
+  };
+  const end = ev => {
+    if (ev.type !== 'blur' && ev.pointerId !== e.pointerId) return;
+    window.removeEventListener('blur', end);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    dragging = false;
+    renderQueued = false;
+    row.classList.remove('dragging');
+    dropMemo(row);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+  window.addEventListener('blur', end); // 切走視窗時收不到放開事件
+}
+
+// 依放下位置的上下鄰居算新順序，只需寫入這一筆
+function dropMemo(row) {
+  const item = find(row.dataset.id);
+  const near = node => sameGroup(row, node) ? find(node.dataset.id)?.order : undefined;
+  const above = near(row.previousElementSibling);
+  const below = near(row.nextElementSibling);
+  const fits = (above === undefined || item?.order < above) && (below === undefined || item?.order > below);
+  if (item && !fits) {
+    item.order = above === undefined ? below + 1 : below === undefined ? above - 1 : (above + below) / 2;
+    save(item.id);
+    // 反覆插在同一處會用完小數精度，這時整組重新編號
+    if ((above !== undefined && item.order >= above) || (below !== undefined && item.order <= below)) {
+      const now = Date.now();
+      [...row.parentNode.children].forEach((node, i) => {
+        const memo = find(node.dataset.id);
+        if (!memo) return;
+        memo.order = now - i * 1000;
+        save(memo.id);
+      });
+    }
+  }
+  render();
 }
 
 function addMemo(e) {
@@ -649,7 +803,9 @@ function addMemo(e) {
 function setMemoOpen(open) {
   $('memoPanel').hidden = !open;
   $('memoBtn').setAttribute('aria-expanded', open);
-  if (open) $('memoInput').focus();
+  if (!open) return;
+  growMemos();
+  $('memoInput').focus();
 }
 
 // 篩選鈕兼今日統計
@@ -935,6 +1091,13 @@ function init() {
 
   $('memoBtn').onclick = () => setMemoOpen($('memoPanel').hidden);
   $('memoForm').addEventListener('submit', addMemo);
+  // 拖曳中不捲動清單；長按放開後不要再觸發點擊或叫出鍵盤
+  $('memoList').addEventListener('touchstart', () => { longPressed = false; }, { passive: true });
+  $('memoList').addEventListener('touchmove', e => { if (dragging) e.preventDefault(); }, { passive: false });
+  $('memoList').addEventListener('touchend', e => { if (longPressed) e.preventDefault(); }, { passive: false });
+  // 用 ?. 是因為網路慢時可能暫時配到舊版 index.html
+  $('memoClose')?.addEventListener('click', () => { setMemoOpen(false); $('memoBtn').focus(); });
+  window.addEventListener('resize', growMemos);
   $('memoPanel').addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.isComposing) return;
     setMemoOpen(false);

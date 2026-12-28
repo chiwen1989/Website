@@ -73,16 +73,33 @@ button:disabled { opacity: .5; cursor: default; }
 .memo-btn .icon svg { width: 26px; height: 26px; }
 .memo-btn[aria-expanded="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .memo-btn b { position: absolute; top: -6px; right: -4px; min-width: 17px; padding: 0 4px; border-radius: 4px; background: var(--red); color: var(--bg); font-size: 11px; line-height: 17px; }
-.memo-panel { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 14; width: min(calc(100% - 16px), 624px); display: grid; gap: 8px; padding: 10px; background: var(--field); border: 1px solid var(--muted); border-radius: 6px; box-shadow: var(--shadow); }
+.memo-panel { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 17; width: min(100%, 640px); max-height: 75vh; max-height: 75dvh; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--field); border: 1px solid var(--muted); border-bottom: 0; border-radius: 12px 12px 0 0; box-shadow: var(--shadow); }
+.memo-head { display: flex; align-items: center; justify-content: space-between; }
+.memo-head h2 { font-size: 15px; }
 /* 備忘開著時，提示列移到上方，才不會擋住清單 */
 .memo-panel:not([hidden]) ~ .toast { top: 12px; bottom: auto; }
 .memo-panel form { display: flex; gap: 6px; }
 .memo-panel input { min-width: 0; flex: 1; }
-#memoList { display: grid; gap: 4px; max-height: 40vh; overflow-y: auto; }
-.memo { display: flex; align-items: center; gap: 6px; }
-.memo .note { background: var(--bg); border-color: transparent; }
-.memo small { color: var(--muted); font-size: 11px; white-space: nowrap; }
-.memo-empty { padding: 6px; text-align: center; color: var(--muted); font-size: 12px; }
+#memoList { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; }
+.memo { display: flex; align-items: flex-start; gap: 4px; flex: none; padding: 2px 4px; background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; }
+.memo.dragging { border-color: var(--ink); box-shadow: var(--shadow); }
+/* 長按是用來拖曳，沒在編輯時不要選字或跳出系統選單 */
+.memo { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.memo .note:focus { -webkit-user-select: text; user-select: text; }
+.memo-body { flex: 1; min-width: 0; display: grid; }
+.memo .note { width: 100%; min-height: 24px; padding: 1px 4px; background: transparent; border: 1px solid transparent; border-radius: 4px; font-size: 14px; line-height: 1.4; resize: none; overflow: hidden; }
+.memo .note:focus { border-color: var(--ink); outline: none; }
+.memo small { padding-left: 5px; color: var(--muted); font-size: 10px; line-height: 1.3; }
+.memo .btn.delete { align-self: center; width: 28px; min-width: 28px; min-height: 28px; }
+.memo .btn.delete .icon svg { width: 16px; height: 16px; }
+.memo-check { position: relative; display: grid; place-items: center; flex: none; width: 14px; height: 14px; margin: 6px 2px 0; border: 1px solid var(--muted); border-radius: 50%; color: transparent; }
+.memo-check::after { content: ''; position: absolute; inset: -9px; }
+.memo-check .icon svg { width: 10px; height: 10px; stroke-width: 3.5; }
+.memo-check[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; }
+.memo-text { padding: 2px 5px; color: var(--muted); font-size: 14px; line-height: 1.4; text-decoration: line-through; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memo-grip { display: grid; place-items: center; align-self: stretch; flex: none; width: 24px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
+.memo.dragging .memo-grip { cursor: grabbing; }
+.memo-empty { padding: 24px 6px; text-align: center; color: var(--muted); font-size: 12px; }
 #langBtn { font-size: 12px; font-weight: 700; gap: 4px; padding: 4px 8px; }
 .sync { font-size: 12px; color: var(--muted); }
 .sync::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
@@ -158,7 +175,7 @@ input:focus, .entry .note:focus { border-color: var(--ink); outline: none; }
 
 /* iOS 輸入框小於 16px 會自動放大畫面 */
 @supports (-webkit-touch-callout: none) {
-  input, .entry .note { font-size: 16px !important; }
+  input, .entry .note, .memo .note { font-size: 16px !important; }
 }
 
 /* 底部打卡列 */
